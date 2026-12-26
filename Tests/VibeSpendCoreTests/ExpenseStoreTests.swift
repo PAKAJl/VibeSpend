@@ -625,6 +625,109 @@ struct ExpenseStoreTests {
         #expect(store.budgets == remoteBudgets)
     }
 
+    // MARK: - Analytics
+
+    @Test("Breakdowns group live expenses by category and incomes by source")
+    func analyticsBreakdowns() {
+        let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26, 15))
+        let foodID = store.categories[0].id
+        let transportID = store.categories[1].id
+        let salaryID = store.incomeCategories[0].id
+        let freelanceID = store.incomeCategories[1].id
+
+        store.add(amountMinor: 30_000, categoryID: foodID, note: "", at: Self.date(2026, 12, 26, 10))
+        store.add(amountMinor: 20_000, categoryID: foodID, note: "", at: Self.date(2026, 12, 1, 0, 5))
+        store.add(amountMinor: 10_000, categoryID: transportID, note: "", at: Self.date(2026, 12, 10, 12))
+        store.add(amountMinor: 5_000, categoryID: nil, note: "", at: Self.date(2026, 12, 11, 12))
+        let deleted = store.add(amountMinor: 99_000, categoryID: foodID, note: "", at: Self.date(2026, 12, 12, 12))!
+        store.delete(id: deleted.id)
+        store.addIncome(amountMinor: 500_000, sourceID: salaryID, note: "", at: Self.date(2026, 12, 5, 10))
+        store.addIncome(amountMinor: 200_000, sourceID: freelanceID, note: "", at: Self.date(2026, 12, 6, 10))
+        store.addIncome(amountMinor: 50_000, sourceID: nil, note: "", at: Self.date(2026, 12, 7, 10))
+        // Previous month.
+        store.add(amountMinor: 50_000, categoryID: foodID, note: "", at: Self.date(2026, 11, 15, 12))
+
+        let december = Self.date(2026, 12, 15)
+        #expect(store.monthStart(containing: december) == Self.date(2026, 12, 1, 0))
+        #expect(store.shiftMonth(Self.date(2026, 12, 1, 0), by: -1) == Self.date(2026, 11, 1, 0))
+        #expect(store.shiftMonth(Self.date(2026, 12, 1, 0), by: 1) == Self.date(2027, 1, 1, 0))
+
+        let totals = store.totals(inMonthOf: december)
+        #expect(totals.expenseMinor == 65_000)
+        #expect(totals.incomeMinor == 750_000)
+        #expect(store.incomeMinor(inMonthOf: december) == 750_000)
+
+        let expenses = store.expensesByCategory(inMonthOf: december)
+        #expect(expenses.count == 3)
+        #expect(expenses[0].categoryID == foodID)
+        #expect(expenses[0].name == "Еда")
+        #expect(expenses[0].emoji == "🍽️")
+        #expect(expenses[0].amountMinor == 50_000)
+        #expect(abs(expenses[0].share - 50_000.0 / 65_000.0) < 1e-9)
+        #expect(expenses[1].categoryID == transportID)
+        #expect(expenses[1].amountMinor == 10_000)
+        #expect(expenses[2].categoryID == nil)
+        #expect(expenses[2].name == "Без категории")
+        #expect(expenses[2].amountMinor == 5_000)
+        #expect(expenses.reduce(0) { $0 + $1.amountMinor } == 65_000)
+
+        let incomes = store.incomeBySource(inMonthOf: december)
+        #expect(incomes.count == 3)
+        #expect(incomes.map(\.name) == ["Зарплата", "Фриланс", "Без источника"])
+        #expect(incomes.map(\.amountMinor) == [500_000, 200_000, 50_000])
+        #expect(abs(incomes[0].share - 500_000.0 / 750_000.0) < 1e-9)
+
+        // Expenses of a deleted category fall into "Без категории" and merge with uncategorized ones.
+        store.deleteCategory(id: transportID)
+        let afterCategoryDelete = store.expensesByCategory(inMonthOf: december)
+        #expect(afterCategoryDelete.count == 2)
+        #expect(afterCategoryDelete[0].categoryID == foodID)
+        #expect(afterCategoryDelete[1].categoryID == nil)
+        #expect(afterCategoryDelete[1].amountMinor == 15_000)
+        #expect(afterCategoryDelete[1].name == "Без категории")
+
+        // An empty month yields empty breakdowns.
+        #expect(store.expensesByCategory(inMonthOf: Self.date(2026, 10, 10)).isEmpty)
+        #expect(store.incomeBySource(inMonthOf: Self.date(2026, 10, 10)).isEmpty)
+    }
+
+    @Test("Month summary compares expenses with the previous month")
+    func analyticsMonthSummary() {
+        let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26, 15))
+        let foodID = store.categories[0].id
+        store.add(amountMinor: 65_000, categoryID: foodID, note: "", at: Self.date(2026, 12, 10, 12))
+        store.addIncome(amountMinor: 750_000, sourceID: nil, note: "", at: Self.date(2026, 12, 5, 12))
+        store.add(amountMinor: 50_000, categoryID: foodID, note: "", at: Self.date(2026, 11, 15, 12))
+        let deleted = store.add(amountMinor: 77_000, categoryID: foodID, note: "", at: Self.date(2026, 12, 12, 12))!
+        store.delete(id: deleted.id)
+        // September has expenses, October has none: October is -100% vs September.
+        store.add(amountMinor: 30_000, categoryID: foodID, note: "", at: Self.date(2026, 9, 10, 12))
+
+        let december = store.monthStart(containing: Self.date(2026, 12, 15))
+        let summary = store.monthSummary(forMonthStart: december)
+        #expect(summary.monthStart == Self.date(2026, 12, 1, 0))
+        #expect(summary.expenseMinor == 65_000)
+        #expect(summary.incomeMinor == 750_000)
+        #expect(summary.netMinor == 685_000)
+        #expect(summary.previousExpenseMinor == 50_000)
+        #expect(summary.expenseChangeMinor == 15_000)
+        #expect(abs((summary.expenseChangeFraction ?? 0) - 0.3) < 1e-9)
+
+        // November: expenses exist, but October had none — nothing to compare with.
+        let november = store.monthSummary(forMonthStart: store.shiftMonth(december, by: -1))
+        #expect(november.expenseMinor == 50_000)
+        #expect(november.previousExpenseMinor == 0)
+        #expect(november.expenseChangeFraction == nil)
+
+        // October: nothing spent, 30 000 in September -> -100%.
+        let october = store.monthSummary(forMonthStart: Self.date(2026, 10, 1, 0))
+        #expect(october.expenseMinor == 0)
+        #expect(october.incomeMinor == 0)
+        #expect(october.previousExpenseMinor == 30_000)
+        #expect(october.expenseChangeMinor == -30_000)
+        #expect(october.expenseChangeFraction == -1.0)
+    }
+
     // MARK: - Compatibility
 
     @Test("v1 store file without incomes loads and migrates in memory")

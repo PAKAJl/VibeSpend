@@ -147,6 +147,52 @@ public struct BudgetProgress: Equatable, Sendable {
     public var percent: Int { Int((fraction * 100).rounded()) }
 }
 
+/// One slice of an analytics breakdown: a category (or income source) with its total.
+public struct CategorySlice: Identifiable, Equatable, Sendable {
+    public let categoryID: UUID?
+    public let name: String
+    public let emoji: String
+    public let amountMinor: Int
+    /// Share of the breakdown total, 0...1.
+    public let share: Double
+
+    /// `"none"` for entries without a category/source, otherwise the UUID string.
+    public var id: String { categoryID?.uuidString ?? "none" }
+
+    public init(categoryID: UUID?, name: String, emoji: String, amountMinor: Int, share: Double) {
+        self.categoryID = categoryID
+        self.name = name
+        self.emoji = emoji
+        self.amountMinor = amountMinor
+        self.share = share
+    }
+}
+
+/// Totals of one month and the previous month's expenses for comparison.
+public struct MonthSummary: Equatable, Sendable {
+    public let monthStart: Date
+    public let expenseMinor: Int
+    public let incomeMinor: Int
+    public let previousExpenseMinor: Int
+
+    public init(monthStart: Date, expenseMinor: Int, incomeMinor: Int, previousExpenseMinor: Int) {
+        self.monthStart = monthStart
+        self.expenseMinor = expenseMinor
+        self.incomeMinor = incomeMinor
+        self.previousExpenseMinor = previousExpenseMinor
+    }
+
+    public var netMinor: Int { incomeMinor - expenseMinor }
+    public var expenseChangeMinor: Int { expenseMinor - previousExpenseMinor }
+
+    /// Relative change of expenses vs the previous month; nil when the previous
+    /// month had no expenses (nothing to compare with).
+    public var expenseChangeFraction: Double? {
+        guard previousExpenseMinor > 0 else { return nil }
+        return Double(expenseMinor - previousExpenseMinor) / Double(previousExpenseMinor)
+    }
+}
+
 /// Everything persisted to disk in one JSON file.
 public struct StoreData: Codable, Equatable, Sendable {
     public static let currentVersion = 4

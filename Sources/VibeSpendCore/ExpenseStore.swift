@@ -226,6 +226,102 @@ public final class ExpenseStore {
             .sorted { $0.date > $1.date }
     }
 
+    // MARK: - Analytics
+
+    /// Start of the month (first day, 00:00) containing `date`.
+    public func monthStart(containing date: Date) -> Date {
+        let components = calendar.dateComponents([.year, .month], from: date)
+        return calendar.date(from: components) ?? calendar.startOfDay(for: date)
+    }
+
+    /// Shifts a month start by `delta` months (negative = backwards).
+    public func shiftMonth(_ monthStart: Date, by delta: Int) -> Date {
+        calendar.date(byAdding: .month, value: delta, to: monthStart) ?? monthStart
+    }
+
+    /// Live income in the month containing `date`.
+    public func incomeMinor(inMonthOf date: Date) -> Int {
+        data.incomes
+            .filter { $0.deletedAt == nil && calendar.isDate($0.date, equalTo: date, toGranularity: .month) }
+            .reduce(0) { $0 + $1.amountMinor }
+    }
+
+    /// Live expenses and incomes of the month containing `date`.
+    public func totals(inMonthOf date: Date) -> (expenseMinor: Int, incomeMinor: Int) {
+        (spentMinor(categoryID: nil, inMonthOf: date), incomeMinor(inMonthOf: date))
+    }
+
+    /// Live expenses in the month containing `date` grouped by category, largest
+    /// first. Entries without a category (or with a deleted one) are merged into
+    /// a single "Без категории" slice.
+    public func expensesByCategory(inMonthOf date: Date) -> [CategorySlice] {
+        let monthExpenses = data.expenses.filter {
+            $0.deletedAt == nil && calendar.isDate($0.date, equalTo: date, toGranularity: .month)
+        }
+        var totals: [UUID?: Int] = [:]
+        for expense in monthExpenses {
+            let key: UUID? = category(for: expense.categoryID) != nil ? expense.categoryID : nil
+            totals[key, default: 0] += expense.amountMinor
+        }
+        return Self.slices(totals: totals) { [self] id in
+            guard let id, let category = category(for: id) else { return ("❔", "Без категории") }
+            return (category.emoji, category.name)
+        }
+    }
+
+    /// Live incomes in the month containing `date` grouped by source, largest
+    /// first. Incomes without a source (or with a deleted one) are merged into
+    /// a single "Без источника" slice.
+    public func incomeBySource(inMonthOf date: Date) -> [CategorySlice] {
+        let monthIncomes = data.incomes.filter {
+            $0.deletedAt == nil && calendar.isDate($0.date, equalTo: date, toGranularity: .month)
+        }
+        var totals: [UUID?: Int] = [:]
+        for income in monthIncomes {
+            let key: UUID? = incomeSource(for: income.sourceID) != nil ? income.sourceID : nil
+            totals[key, default: 0] += income.amountMinor
+        }
+        return Self.slices(totals: totals) { [self] id in
+            guard let id, let source = incomeSource(for: id) else { return ("❔", "Без источника") }
+            return (source.emoji, source.name)
+        }
+    }
+
+    /// Totals for the month starting at `monthStart` plus the previous month's
+    /// expenses for a month-over-month comparison.
+    public func monthSummary(forMonthStart monthStart: Date) -> MonthSummary {
+        let monthTotals = totals(inMonthOf: monthStart)
+        let previousMonth = shiftMonth(monthStart, by: -1)
+        return MonthSummary(
+            monthStart: monthStart,
+            expenseMinor: monthTotals.expenseMinor,
+            incomeMinor: monthTotals.incomeMinor,
+            previousExpenseMinor: spentMinor(categoryID: nil, inMonthOf: previousMonth)
+        )
+    }
+
+    private static func slices(
+        totals: [UUID?: Int],
+        resolve: (UUID?) -> (emoji: String, name: String)
+    ) -> [CategorySlice] {
+        let grandTotal = totals.values.reduce(0, +)
+        guard grandTotal > 0 else { return [] }
+        return totals.map { key, amount -> CategorySlice in
+            let label = resolve(key)
+            return CategorySlice(
+                categoryID: key,
+                name: label.name,
+                emoji: label.emoji,
+                amountMinor: amount,
+                share: Double(amount) / Double(grandTotal)
+            )
+        }
+        .sorted { lhs, rhs in
+            if lhs.amountMinor != rhs.amountMinor { return lhs.amountMinor > rhs.amountMinor }
+            return lhs.name < rhs.name
+        }
+    }
+
     // MARK: - History
 
     public func item(for expense: Expense) -> HistoryItem {

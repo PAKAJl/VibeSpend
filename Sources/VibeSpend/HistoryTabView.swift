@@ -2,30 +2,76 @@ import SwiftUI
 import VibeSpendCore
 
 /// "История" tab: expenses and incomes merged by month and day, with net totals.
+enum HistorySection: String, CaseIterable, Identifiable {
+    case list
+    case analytics
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .list: "Список"
+        case .analytics: "Аналитика"
+        }
+    }
+}
+
 struct HistoryTabView: View {
     let store: ExpenseStore
     var sync: SyncEngine?
     @State private var editing: HistoryItem?
+    @State private var section: HistorySection = .list
 
     var body: some View {
         VStack(spacing: 0) {
-            if let editing {
-                EntryEditorCard(
-                    store: store,
-                    original: editing,
-                    onSaved: {
-                        self.editing = nil
-                        sync?.requestSync()
-                    },
-                    onCancel: { self.editing = nil }
-                )
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-                .padding(.bottom, 8)
-                Divider()
+            sectionSwitcher
+            if section == .analytics {
+                AnalyticsView(store: store)
+            } else {
+                if let editing {
+                    EntryEditorCard(
+                        store: store,
+                        original: editing,
+                        onSaved: {
+                            self.editing = nil
+                            sync?.requestSync()
+                        },
+                        onCancel: { self.editing = nil }
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, 8)
+                    Divider()
+                }
+                content
             }
-            content
         }
+    }
+
+    private var sectionSwitcher: some View {
+        HStack(spacing: 2) {
+            ForEach(HistorySection.allCases) { item in
+                let isSelected = section == item
+                Button {
+                    section = item
+                    if item == .analytics { editing = nil }
+                } label: {
+                    Text(item.title)
+                        .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.clear)
+                        )
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.top, 8)
+        .padding(.bottom, 6)
     }
 
     @ViewBuilder

@@ -503,12 +503,43 @@
     return '<div class="card budgets-card"><div class="totals-title">Бюджет на месяц</div>' + rows.join('') + '</div>';
   }
 
+  function categoryBreakdownHtml() {
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime() / 1000;
+    const monthExpenses = activeEntries().filter((e) => e.kind === 'expense' && e.date >= monthStart);
+    if (!monthExpenses.length) return '';
+    const totals = new Map();
+    for (const entry of monthExpenses) {
+      const key = entry.categoryID || 'none';
+      totals.set(key, (totals.get(key) || 0) + entry.amountMinor);
+    }
+    const categories = new Map((meta.categories || []).map((c) => [c.id, c]));
+    const rows = Array.from(totals.entries())
+      .map(([id, amount]) => {
+        const category = categories.get(id);
+        return { emoji: category ? category.emoji : '❔', name: category ? category.name : 'Без категории', amount };
+      })
+      .sort((a, b) => b.amount - a.amount);
+    const grand = rows.reduce((sum, row) => sum + row.amount, 0);
+    const palette = ['#4d84f2', '#ef7059', '#4db87a', '#edaa3f', '#9e78e6', '#40b3cc', '#e06bad', '#8c9a4c'];
+    const html = rows.map((row, index) => {
+      const share = row.amount / grand;
+      const color = palette[index % palette.length];
+      return '<div class="budget-row">' +
+        '<div class="budget-head"><span class="budget-title">' + esc(row.emoji) + ' ' + esc(row.name) + '</span>' +
+        '<span class="num budget-nums">' + formatMinor(row.amount, '') + ' · ' + Math.round(share * 100) + '%</span></div>' +
+        '<div class="budget-bar"><span style="width:' + (share * 100).toFixed(1) + '%;background:' + color + '"></span></div></div>';
+    }).join('');
+    return '<div class="card budgets-card"><div class="totals-title">Расходы по категориям</div>' + html + '</div>';
+  }
+
   function renderTotals() {
     const totals = computeTotals();
     ui.totals.innerHTML =
       totalsCard('Сегодня', totals.todayExpense, totals.todayIncome) +
       totalsCard('В этом месяце', totals.monthExpense, totals.monthIncome) +
-      budgetRowsHtml();
+      budgetRowsHtml() +
+      categoryBreakdownHtml();
   }
 
   function renderHistory() {

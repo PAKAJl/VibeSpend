@@ -106,6 +106,7 @@ enum DevSnapshot {
             }
             .padding(14)
             try render(budgetsEditor, name: "budgets-\(suffix)", scheme: scheme, to: directory)
+            try render(AnalyticsView(store: store), name: "analytics-\(suffix)", scheme: scheme, to: directory)
         }
     }
 
