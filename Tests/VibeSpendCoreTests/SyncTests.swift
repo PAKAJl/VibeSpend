@@ -79,6 +79,32 @@ private func makeDecoder() -> JSONDecoder {
     return decoder
 }
 
+// MARK: - Token store
+
+@Suite("FileTokenStore")
+struct FileTokenStoreTests {
+    @Test("Saves the token with owner-only permissions, loads it back and removes it when empty")
+    func fileTokenStore() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VibeSpendTokenTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("token")
+        let store = FileTokenStore(fileURL: url)
+
+        #expect(store.load() == nil)
+        store.save("  secret-token-123  ")
+        #expect(store.load() == "secret-token-123")
+
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        let permissions = try #require(attributes[.posixPermissions] as? Int)
+        #expect(permissions == 0o600)
+
+        store.save("")
+        #expect(store.load() == nil)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+}
+
 // MARK: - Sync tests
 
 @MainActor
@@ -388,18 +414,36 @@ struct SyncTests {
         let (store, engine, _, _) = Self.makeFixture()
         let encoder = makeEncoder()
         store.setCurrencySymbol("€")
+        store.setBudget(categoryID: nil, limitMinor: 300_000)
         let localMetaStamp = store.data.metaUpdatedAt
+        let remoteCategoryID = UUID()
+        let remoteBudgets = [
+            Budget(categoryID: nil, limitMinor: 700_000),
+            Budget(categoryID: remoteCategoryID, limitMinor: 50_000),
+        ]
 
         let responses = Locked<[Data]>([])
         let olderResponse = SyncResponseBody(
             rev: 4,
             entries: [],
-            meta: WireMeta(currencySymbol: "old", categories: [Category(name: "Старое", emoji: "🕰")], incomeCategories: [], updatedAt: localMetaStamp.addingTimeInterval(-100))
+            meta: WireMeta(
+                currencySymbol: "old",
+                categories: [Category(name: "Старое", emoji: "🕰")],
+                incomeCategories: [],
+                budgets: [Budget(categoryID: nil, limitMinor: 111)],
+                updatedAt: localMetaStamp.addingTimeInterval(-100)
+            )
         )
         let newerResponse = SyncResponseBody(
             rev: 5,
             entries: [],
-            meta: WireMeta(currencySymbol: "$", categories: [Category(name: "Новое", emoji: "✨")], incomeCategories: [], updatedAt: localMetaStamp.addingTimeInterval(100))
+            meta: WireMeta(
+                currencySymbol: "$",
+                categories: [Category(id: remoteCategoryID, name: "Новое", emoji: "✨")],
+                incomeCategories: [],
+                budgets: remoteBudgets,
+                updatedAt: localMetaStamp.addingTimeInterval(100)
+            )
         )
         responses.withLock {
             $0.append(try! encoder.encode(olderResponse))
@@ -414,13 +458,16 @@ struct SyncTests {
         #expect(await Self.waitUntil { Self.isSynced(engine) })
         #expect(store.currencySymbol == "€")
         #expect(store.categories.count == 6)
+        #expect(store.budgets == [Budget(categoryID: nil, limitMinor: 300_000)])
         #expect(store.data.metaUpdatedAt == localMetaStamp)
         #expect(store.data.metaDirty == true)
 
         await engine.syncNow()
         #expect(store.currencySymbol == "$")
         #expect(store.categories.map(\.name) == ["Новое"])
-        #expect(store.data.metaUpdatedAt == localMetaStamp.addingTimeInterval(100))
+        #expect(store.budgets == remoteBudgets)
+        // Dates travel as JSON doubles, so compare with a sub-millisecond tolerance.
+        #expect(abs(store.data.metaUpdatedAt.timeIntervalSince(localMetaStamp.addingTimeInterval(100))) < 0.0005)
         #expect(store.data.metaDirty == false)
         #expect(engine.rev == 5)
         MockURLProtocol.handler = nil

@@ -249,6 +249,48 @@ class ApiTestCase(unittest.TestCase):
         status, _ = self.request("POST", "/api/sync", raw_body="{not json")
         self.assertEqual(status, 400)
 
+    def test_meta_budgets_roundtrip_and_validation(self):
+        category_id = str(uuid.uuid4())
+        with_budgets = meta(updated_at=10.0)
+        with_budgets["budgets"] = [
+            {"categoryID": None, "limitMinor": 5_000_000},
+            {"categoryID": category_id, "limitMinor": 1_500_000},
+        ]
+        status, payload = self.request("POST", "/api/sync", body={"since": 0, "entries": [], "meta": with_budgets})
+        self.assertEqual(status, 200)
+        stored = payload["meta"]["budgets"]
+        self.assertEqual(len(stored), 2)
+        self.assertIsNone(stored[0]["categoryID"])
+        self.assertEqual(stored[0]["limitMinor"], 5_000_000)
+        self.assertEqual(stored[1]["categoryID"], category_id)
+        self.assertEqual(stored[1]["limitMinor"], 1_500_000)
+
+        status, state = self.request("GET", "/api/state?since=0")
+        self.assertEqual(len(state["meta"]["budgets"]), 2)
+
+        # Meta without a "budgets" key is accepted and clears them (whole-blob meta).
+        newer = meta(updated_at=20.0)
+        status, payload = self.request("POST", "/api/sync", body={"since": 0, "entries": [], "meta": newer})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["meta"]["budgets"], [])
+
+        bad_budget_lists = [
+            "nope",
+            [123],
+            [{"categoryID": None, "limitMinor": 0}],
+            [{"categoryID": None, "limitMinor": -100}],
+            [{"categoryID": None, "limitMinor": 12.5}],
+            [{"categoryID": None, "limitMinor": True}],
+            [{"categoryID": None}],
+            [{"limitMinor": 100, "categoryID": "not-a-uuid"}],
+        ]
+        for budgets in bad_budget_lists:
+            bad_meta = meta(updated_at=30.0)
+            bad_meta["budgets"] = budgets
+            status, payload = self.request("POST", "/api/sync", body={"since": 0, "entries": [], "meta": bad_meta})
+            self.assertEqual(status, 400, budgets)
+            self.assertIn("error", payload)
+
     def test_state_persists_across_requests(self):
         saved = entry(note="persist", date=5000.0, updated_at=5000.0)
         status, _ = self.request("POST", "/api/sync", body={"since": 0, "entries": [saved], "meta": meta()})

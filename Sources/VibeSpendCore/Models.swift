@@ -116,21 +116,53 @@ public enum MenuBarMode: String, Codable, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
+/// A monthly spending limit. `categoryID == nil` is the overall limit for all
+/// expenses; otherwise the limit applies to one expense category.
+public struct Budget: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public var categoryID: UUID?
+    public var limitMinor: Int
+
+    /// Stable identity for lists: `"overall"` or the category UUID string.
+    public var id: String { categoryID?.uuidString ?? "overall" }
+
+    public init(categoryID: UUID?, limitMinor: Int) {
+        self.categoryID = categoryID
+        self.limitMinor = limitMinor
+    }
+}
+
+/// A budget together with the current month's spending against it.
+public struct BudgetProgress: Equatable, Sendable {
+    public let budget: Budget
+    public let spentMinor: Int
+
+    public init(budget: Budget, spentMinor: Int) {
+        self.budget = budget
+        self.spentMinor = spentMinor
+    }
+
+    public var remainingMinor: Int { budget.limitMinor - spentMinor }
+    public var isOver: Bool { spentMinor > budget.limitMinor }
+    public var fraction: Double { budget.limitMinor > 0 ? Double(spentMinor) / Double(budget.limitMinor) : 0 }
+    public var percent: Int { Int((fraction * 100).rounded()) }
+}
+
 /// Everything persisted to disk in one JSON file.
 public struct StoreData: Codable, Equatable, Sendable {
-    public static let currentVersion = 3
+    public static let currentVersion = 4
     public static let defaultMetaUpdatedAt = Date(timeIntervalSince1970: 0)
 
     public var version: Int
     public var currencySymbol: String
     public var menuBarMode: MenuBarMode
-    /// Stamp of the last local change to categories / income sources / currency.
+    /// Stamp of the last local change to categories / income sources / currency / budgets.
     public var metaUpdatedAt: Date
-    /// True when local categories / sources / currency changed and must be pushed.
+    /// True when local categories / sources / currency / budgets changed and must be pushed.
     /// A device that never edited them only receives the server copy.
     public var metaDirty: Bool
     public var categories: [Category]
     public var incomeCategories: [Category]
+    public var budgets: [Budget]
     public var expenses: [Expense]
     public var incomes: [Income]
     /// Entries created, edited or deleted locally and not yet accepted by the server.
@@ -144,6 +176,7 @@ public struct StoreData: Codable, Equatable, Sendable {
         metaDirty: Bool = false,
         categories: [Category] = [],
         incomeCategories: [Category] = [],
+        budgets: [Budget] = [],
         expenses: [Expense] = [],
         incomes: [Income] = [],
         dirtyEntryIDs: [UUID] = []
@@ -155,6 +188,7 @@ public struct StoreData: Codable, Equatable, Sendable {
         self.metaDirty = metaDirty
         self.categories = categories
         self.incomeCategories = incomeCategories
+        self.budgets = budgets
         self.expenses = expenses
         self.incomes = incomes
         self.dirtyEntryIDs = dirtyEntryIDs
@@ -168,6 +202,7 @@ public struct StoreData: Codable, Equatable, Sendable {
         case metaDirty
         case categories
         case incomeCategories
+        case budgets
         case expenses
         case incomes
         case dirtyEntryIDs
@@ -185,6 +220,7 @@ public struct StoreData: Codable, Equatable, Sendable {
         categories = try container.decodeIfPresent([Category].self, forKey: .categories) ?? []
         incomeCategories = try container.decodeIfPresent([Category].self, forKey: .incomeCategories)
             ?? StoreData.defaultIncomeCategories
+        budgets = try container.decodeIfPresent([Budget].self, forKey: .budgets) ?? []
         expenses = try container.decodeIfPresent([Expense].self, forKey: .expenses) ?? []
         incomes = try container.decodeIfPresent([Income].self, forKey: .incomes) ?? []
         dirtyEntryIDs = try container.decodeIfPresent([UUID].self, forKey: .dirtyEntryIDs) ?? []
@@ -219,6 +255,7 @@ public struct StoreData: Codable, Equatable, Sendable {
             metaDirty: true,
             categories: defaultExpenseCategories,
             incomeCategories: defaultIncomeCategories,
+            budgets: [],
             expenses: [],
             incomes: [],
             dirtyEntryIDs: []

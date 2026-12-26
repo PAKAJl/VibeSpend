@@ -511,6 +511,120 @@ struct ExpenseStoreTests {
         #expect(store.data.metaUpdatedAt == localStamp.addingTimeInterval(1))
     }
 
+    // MARK: - Budgets
+
+    @Test("Budgets can be set, updated, removed and are persisted")
+    func budgetsCrud() {
+        let url = Self.temporaryFileURL()
+        let store = Self.makeStore(fileURL: url, now: Self.date(2026, 12, 26))
+        let foodID = store.categories[0].id
+        let transportID = store.categories[1].id
+        store.markMetaSynced()
+        let before = store.data.metaUpdatedAt
+        #expect(store.budgets.isEmpty)
+
+        store.setBudget(categoryID: nil, limitMinor: 5_000_000)
+        store.setBudget(categoryID: foodID, limitMinor: 1_500_000)
+        #expect(store.budgets.count == 2)
+        #expect(store.budget(for: nil)?.limitMinor == 5_000_000)
+        #expect(store.budget(for: foodID)?.limitMinor == 1_500_000)
+        #expect(store.budget(for: transportID) == nil)
+        #expect(store.data.metaDirty == true)
+        #expect(store.data.metaUpdatedAt > before)
+
+        // Updating an existing limit does not duplicate it.
+        store.setBudget(categoryID: foodID, limitMinor: 2_000_000)
+        #expect(store.budgets.count == 2)
+        #expect(store.budget(for: foodID)?.limitMinor == 2_000_000)
+
+        // Zero / nil removes the limit.
+        store.setBudget(categoryID: foodID, limitMinor: 0)
+        #expect(store.budget(for: foodID) == nil)
+        store.setBudget(categoryID: nil, limitMinor: nil)
+        #expect(store.budgets.isEmpty)
+
+        // Batch set: two limits in one call.
+        store.setBudgets([
+            (categoryID: nil, limitMinor: 6_000_000),
+            (categoryID: transportID, limitMinor: 800_000),
+            (categoryID: foodID, limitMinor: nil),
+        ])
+        #expect(store.budgets.count == 2)
+
+        let reloaded = Self.makeStore(fileURL: url, now: Self.date(2026, 12, 26))
+        #expect(reloaded.budgets.count == 2)
+        #expect(reloaded.budget(for: nil)?.limitMinor == 6_000_000)
+        #expect(reloaded.budget(for: transportID)?.limitMinor == 800_000)
+        #expect(reloaded.data == store.data)
+    }
+
+    @Test("Budget progress counts only live expenses of the same month")
+    func budgetProgress() {
+        let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26, 15))
+        let foodID = store.categories[0].id
+        let transportID = store.categories[1].id
+        store.setBudget(categoryID: nil, limitMinor: 5_000_000)   // 50 000 ₽
+        store.setBudget(categoryID: foodID, limitMinor: 1_500_000) // 15 000 ₽
+        store.setBudget(categoryID: transportID, limitMinor: 8_000) // 80 ₽
+
+        let food1 = store.add(amountMinor: 1_200_000, categoryID: foodID, note: "", at: Self.date(2026, 12, 26, 10))!
+        let food2 = store.add(amountMinor: 350_000, categoryID: foodID, note: "", at: Self.date(2026, 12, 26, 11))!
+        store.add(amountMinor: 100_000, categoryID: transportID, note: "", at: Self.date(2026, 12, 26, 12))
+        store.addIncome(amountMinor: 9_000_000, sourceID: nil, note: "", at: Self.date(2026, 12, 26, 9))
+        // Previous month and deleted entries must not count.
+        store.add(amountMinor: 999_000, categoryID: foodID, note: "Ноябрь", at: Self.date(2026, 11, 30, 23, 59))
+        let deleted = store.add(amountMinor: 500_000, categoryID: foodID, note: "Удалённая", at: Self.date(2026, 12, 26, 13))!
+        store.delete(id: deleted.id)
+
+        // Overall: 1 550 000 + 100 000 = 1 650 000 of 5 000 000.
+        // Food: 1 550 000 of 1 500 000 -> over by 50 000.
+        // Transport: 100 000 of 8 000 -> over.
+        let progress = store.budgetProgress()
+        #expect(progress.count == 3)
+        #expect(progress[0].budget.categoryID == nil)
+        #expect(progress[0].spentMinor == 1_650_000)
+        #expect(progress[0].remainingMinor == 3_350_000)
+        #expect(progress[0].isOver == false)
+        #expect(progress[0].percent == 33)
+
+        #expect(progress[1].budget.categoryID == foodID)
+        #expect(progress[1].spentMinor == 1_550_000)
+        #expect(progress[1].remainingMinor == -50_000)
+        #expect(progress[1].isOver == true)
+        #expect(progress[1].percent == 103)
+
+        #expect(progress[2].budget.categoryID == transportID)
+        #expect(progress[2].spentMinor == 100_000)
+        #expect(progress[2].isOver == true)
+
+        // Deleting one food expense brings it back under the limit.
+        store.delete(id: food2.id)
+        let afterDelete = store.budgetProgress()
+        #expect(afterDelete[1].spentMinor == 1_200_000)
+        #expect(afterDelete[1].remainingMinor == 300_000)
+        #expect(afterDelete[1].isOver == false)
+        #expect(afterDelete[1].percent == 80)
+
+        // A month with no budgets yields no progress rows.
+        let bare = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26))
+        #expect(bare.budgetProgress().isEmpty)
+    }
+
+    @Test("applyRemoteMeta replaces budgets together with the rest of meta")
+    func applyRemoteBudgets() {
+        let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26))
+        let foodID = store.categories[0].id
+        store.setBudget(categoryID: foodID, limitMinor: 100_000)
+        let stamp = store.data.metaUpdatedAt
+
+        #expect(store.applyRemoteMeta(categories: store.categories, incomeCategories: store.incomeCategories, budgets: [], currencySymbol: "₽", updatedAt: stamp.addingTimeInterval(-1)) == false)
+        #expect(store.budgets.count == 1)
+
+        let remoteBudgets = [Budget(categoryID: nil, limitMinor: 3_000_000), Budget(categoryID: foodID, limitMinor: 250_000)]
+        #expect(store.applyRemoteMeta(categories: store.categories, incomeCategories: store.incomeCategories, budgets: remoteBudgets, currencySymbol: "₽", updatedAt: stamp.addingTimeInterval(1)) == true)
+        #expect(store.budgets == remoteBudgets)
+    }
+
     // MARK: - Compatibility
 
     @Test("v1 store file without incomes loads and migrates in memory")

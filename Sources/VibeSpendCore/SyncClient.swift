@@ -1,8 +1,5 @@
 import Foundation
 import Observation
-#if canImport(Security)
-import Security
-#endif
 
 // MARK: - Token storage
 
@@ -11,48 +8,39 @@ public protocol TokenStore {
     func save(_ token: String)
 }
 
-/// Stores the sync token in the login Keychain.
-public final class KeychainTokenStore: TokenStore {
-    public let service: String
-    public let account: String
+/// Stores the sync token in a local file with owner-only permissions (0600).
+/// Unlike the Keychain, this survives ad-hoc rebuilds of the app: the binary's
+/// code signature changes on every build, and Keychain ACLs would ask for
+/// access (or deny it) each time.
+public final class FileTokenStore: TokenStore {
+    public let fileURL: URL
 
-    public init(service: String = "local.vibespend.app", account: String = "sync-token") {
-        self.service = service
-        self.account = account
+    public init(fileURL: URL) {
+        self.fileURL = fileURL
     }
 
     public func load() -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess, let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        guard let data = try? Data(contentsOf: fileURL),
+              let token = String(data: data, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              !token.isEmpty
+        else { return nil }
+        return token
     }
 
     public func save(_ token: String) {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        if token.isEmpty {
-            SecItemDelete(query as CFDictionary)
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            try? FileManager.default.removeItem(at: fileURL)
             return
         }
-        let data = Data(token.utf8)
-        let attributes: [String: Any] = [kSecValueData as String: data]
-        let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
-        if updateStatus == errSecItemNotFound {
-            var addQuery = query
-            addQuery[kSecValueData as String] = data
-            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-            SecItemAdd(addQuery as CFDictionary, nil)
+        do {
+            let directory = fileURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data(trimmed.utf8).write(to: fileURL, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+        } catch {
+            // The next sync attempt reports the missing token to the user.
         }
     }
 }
@@ -107,7 +95,31 @@ struct WireMeta: Codable, Equatable, Sendable {
     var currencySymbol: String
     var categories: [Category]
     var incomeCategories: [Category]
+    var budgets: [Budget]
     var updatedAt: Date
+
+    init(currencySymbol: String, categories: [Category], incomeCategories: [Category], budgets: [Budget] = [], updatedAt: Date) {
+        self.currencySymbol = currencySymbol
+        self.categories = categories
+        self.incomeCategories = incomeCategories
+        self.budgets = budgets
+        self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case currencySymbol, categories, incomeCategories, budgets, updatedAt
+    }
+
+    /// `budgets` is optional on the wire for compatibility with servers that
+    /// predate budgets; a missing key means "no budgets".
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        currencySymbol = try container.decode(String.self, forKey: .currencySymbol)
+        categories = try container.decode([Category].self, forKey: .categories)
+        incomeCategories = try container.decode([Category].self, forKey: .incomeCategories)
+        budgets = try container.decodeIfPresent([Budget].self, forKey: .budgets) ?? []
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+    }
 }
 
 struct SyncRequestBody: Codable, Sendable {
@@ -173,7 +185,9 @@ public final class SyncEngine {
     ) {
         self.store = store
         self.stateURL = stateURL ?? store.fileURL.deletingLastPathComponent().appendingPathComponent("sync.json")
-        self.tokenStore = tokenStore ?? KeychainTokenStore()
+        self.tokenStore = tokenStore ?? FileTokenStore(
+            fileURL: store.fileURL.deletingLastPathComponent().appendingPathComponent("token")
+        )
         self.clock = clock
 
         if let session {
@@ -365,6 +379,7 @@ public final class SyncEngine {
             currencySymbol: store.currencySymbol,
             categories: store.categories,
             incomeCategories: store.incomeCategories,
+            budgets: store.data.budgets,
             updatedAt: store.data.metaUpdatedAt
         )
     }
@@ -390,6 +405,7 @@ public final class SyncEngine {
             store.applyRemoteMeta(
                 categories: meta.categories,
                 incomeCategories: meta.incomeCategories,
+                budgets: meta.budgets,
                 currencySymbol: meta.currencySymbol,
                 updatedAt: meta.updatedAt
             )

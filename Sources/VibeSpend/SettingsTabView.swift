@@ -60,6 +60,10 @@ struct SettingsTabView: View {
                     }
                 }
 
+                section("Бюджеты на месяц") {
+                    BudgetEditorView(store: store)
+                }
+
                 CategoryListEditor(
                     title: "Категории расходов",
                     categories: store.categories,
@@ -216,6 +220,139 @@ private struct SyncSettingsView: View {
         sync.configure(serverURLString: urlText, token: tokenText, enabled: enabled)
         urlText = sync.serverURLString
         tokenText = sync.token
+    }
+}
+
+/// Monthly limits: overall + one field per expense category. Empty field = no limit.
+struct BudgetEditorView: View {
+    let store: ExpenseStore
+
+    @State private var overallText = ""
+    @State private var categoryTexts: [UUID: String] = [:]
+    @State private var errorMessage: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            budgetRow(emoji: "📊", name: "Все расходы", text: $overallText)
+            ForEach(store.categories) { category in
+                budgetRow(emoji: category.emoji, name: category.name, text: binding(for: category.id))
+            }
+            HStack(spacing: 6) {
+                Button("Сохранить бюджеты", action: save)
+                    .controlSize(.small)
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.red)
+                }
+            }
+            .padding(.top, 2)
+        }
+        .onAppear(perform: load)
+        .onChange(of: store.categories.map(\.id)) { _, _ in load() }
+        .onChange(of: store.budgets) { _, _ in loadIfIdle() }
+    }
+
+    private func binding(for id: UUID) -> Binding<String> {
+        Binding(
+            get: { categoryTexts[id] ?? "" },
+            set: { categoryTexts[id] = $0 }
+        )
+    }
+
+    private func budgetRow(emoji: String, name: String, text: Binding<String>) -> some View {
+        HStack(spacing: 6) {
+            Text(emoji)
+                .font(.system(size: 13))
+                .frame(width: 20)
+            Text(name)
+                .font(.system(size: 12))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            TextField("без лимита", text: text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
+                .frame(width: 86)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                )
+                .onSubmit(save)
+                .onChange(of: text.wrappedValue) { _, _ in errorMessage = nil }
+            Text(store.currencySymbol)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .frame(width: 26, alignment: .leading)
+                .lineLimit(1)
+        }
+    }
+
+    private func load() {
+        overallText = store.budget(for: nil).map { AmountFormatter.string(minor: $0.limitMinor, symbol: "") } ?? ""
+        var texts: [UUID: String] = [:]
+        for category in store.categories {
+            if let budget = store.budget(for: category.id) {
+                texts[category.id] = AmountFormatter.string(minor: budget.limitMinor, symbol: "")
+            }
+        }
+        categoryTexts = texts
+        errorMessage = nil
+    }
+
+    /// Refresh the fields after a sync only when the store's values differ from
+    /// what is currently displayed (so typing is never interrupted).
+    private func loadIfIdle() {
+        let expected = store.budgets.sorted { $0.id < $1.id }
+        if parsedDisplayedBudgets() != expected {
+            load()
+        }
+    }
+
+    private func parsedDisplayedBudgets() -> [Budget] {
+        var result: [Budget] = []
+        let overall = parseLimit(overallText)
+        if !overall.invalid, let minor = overall.minor {
+            result.append(Budget(categoryID: nil, limitMinor: minor))
+        }
+        for category in store.categories {
+            let parsed = parseLimit(categoryTexts[category.id] ?? "")
+            if !parsed.invalid, let minor = parsed.minor {
+                result.append(Budget(categoryID: category.id, limitMinor: minor))
+            }
+        }
+        return result.sorted { $0.id < $1.id }
+    }
+
+    private func parseLimit(_ raw: String) -> (minor: Int?, invalid: Bool) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return (nil, false) }
+        guard let minor = AmountParser.parseMinor(trimmed) else { return (nil, true) }
+        return (minor, false)
+    }
+
+    private func save() {
+        var limits: [(categoryID: UUID?, limitMinor: Int?)] = []
+        let overall = parseLimit(overallText)
+        if overall.invalid {
+            errorMessage = "Проверь суммы лимитов"
+            return
+        }
+        limits.append((nil, overall.minor))
+        for category in store.categories {
+            let parsed = parseLimit(categoryTexts[category.id] ?? "")
+            if parsed.invalid {
+                errorMessage = "Проверь суммы лимитов"
+                return
+            }
+            limits.append((category.id, parsed.minor))
+        }
+        store.setBudgets(limits)
+        errorMessage = nil
+        load()
     }
 }
 

@@ -31,8 +31,9 @@ struct HistoryTabView: View {
     @ViewBuilder
     private var content: some View {
         let months = store.history()
+        let budgetItems = store.budgetProgress()
         Group {
-            if months.isEmpty {
+            if months.isEmpty && budgetItems.isEmpty {
                 VStack(spacing: 6) {
                     Image(systemName: "clock.arrow.circlepath")
                         .font(.system(size: 22))
@@ -45,6 +46,9 @@ struct HistoryTabView: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
+                        if !budgetItems.isEmpty {
+                            BudgetCard(store: store, progress: budgetItems)
+                        }
                         ForEach(months) { month in
                             monthSection(month)
                         }

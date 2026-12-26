@@ -81,6 +81,13 @@ enum DevSnapshot {
         store.addIncome(amountMinor: 12_000_000, sourceID: incomeIDs["Зарплата"], note: "Зарплата за декабрь", at: at(daysAgo: 0, 10, 0))
         store.addIncome(amountMinor: 2_500_000, sourceID: incomeIDs["Фриланс"], note: "Лендинг", at: at(daysAgo: 1, 18, 30))
         store.addIncome(amountMinor: 350_000, sourceID: incomeIDs["Подарки"], note: "Новый год", at: at(daysAgo: 40, 14, 0))
+        // Budgets with different states: over (Еда 450/400), warning (Транспорт 75/80), ok (Дом 1 240,50/20 000), overall ok.
+        store.setBudgets([
+            (categoryID: nil, limitMinor: 6_000_000),
+            (categoryID: ids["Еда"], limitMinor: 40_000),
+            (categoryID: ids["Транспорт"], limitMinor: 8_000),
+            (categoryID: ids["Дом"], limitMinor: 2_000_000),
+        ])
 
         for scheme in [ColorScheme.light, .dark] {
             let suffix = scheme == .light ? "light" : "dark"
@@ -93,6 +100,12 @@ enum DevSnapshot {
                     .padding(12)
                 try render(editor, name: "editor-\(suffix)", scheme: scheme, to: directory)
             }
+            let budgetsEditor = VStack {
+                BudgetEditorView(store: store)
+                Spacer()
+            }
+            .padding(14)
+            try render(budgetsEditor, name: "budgets-\(suffix)", scheme: scheme, to: directory)
         }
     }
 

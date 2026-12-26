@@ -126,16 +126,32 @@ def validate_category_list(raw, name):
     return [validate_category(item) for item in raw]
 
 
+def validate_budget(raw):
+    if not isinstance(raw, dict):
+        raise ApiError("budget must be an object")
+    category_id = raw.get("categoryID")
+    if category_id is not None:
+        category_id = _uuid_string(category_id, "budget.categoryID")
+    limit = raw.get("limitMinor")
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+        raise ApiError("budget.limitMinor must be a positive integer")
+    return {"categoryID": category_id, "limitMinor": limit}
+
+
 def validate_meta(raw):
     if not isinstance(raw, dict):
         raise ApiError("meta must be an object")
     symbol = raw.get("currencySymbol")
     if not isinstance(symbol, str) or not symbol or len(symbol) > 8:
         raise ApiError("meta.currencySymbol must be a short non-empty string")
+    raw_budgets = raw.get("budgets", [])
+    if not isinstance(raw_budgets, list) or len(raw_budgets) > MAX_CATEGORIES:
+        raise ApiError("meta.budgets must be a list of up to %d budgets" % MAX_CATEGORIES)
     return {
         "currencySymbol": symbol,
         "categories": validate_category_list(raw.get("categories"), "meta.categories"),
         "incomeCategories": validate_category_list(raw.get("incomeCategories"), "meta.incomeCategories"),
+        "budgets": [validate_budget(item) for item in raw_budgets],
         "updatedAt": _number(raw.get("updatedAt"), "meta.updatedAt"),
     }
 
@@ -218,6 +234,8 @@ class Store:
         if row is None:
             return None
         data = json.loads(row["value"])
+        # Rows stored before budgets existed get an empty list.
+        data.setdefault("budgets", [])
         data["updatedAt"] = row["updated_at"]
         return data
 
@@ -276,6 +294,7 @@ class Store:
                 "currencySymbol": meta["currencySymbol"],
                 "categories": meta["categories"],
                 "incomeCategories": meta["incomeCategories"],
+                "budgets": meta["budgets"],
             },
             ensure_ascii=False,
         )

@@ -466,11 +466,49 @@
       '</div>';
   }
 
+  function budgetRowsHtml() {
+    const budgets = Array.isArray(meta.budgets) ? meta.budgets : [];
+    if (!budgets.length) return '';
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime() / 1000;
+    const monthExpenses = activeEntries().filter((e) => e.kind === 'expense' && e.date >= monthStart);
+    const spentFor = (categoryID) => monthExpenses
+      .filter((e) => categoryID == null || e.categoryID === categoryID)
+      .reduce((sum, e) => sum + e.amountMinor, 0);
+
+    const rowHtml = (emoji, title, spent, limit) => {
+      const ratio = spent / limit;
+      const fraction = Math.min(Math.max(ratio, 0), 1);
+      const over = spent > limit;
+      const color = over ? 'var(--danger)' : (ratio >= 0.8 ? 'var(--warning)' : 'var(--income)');
+      const remaining = limit - spent;
+      const percent = Math.round(ratio * 100);
+      return '<div class="budget-row">' +
+        '<div class="budget-head"><span class="budget-title">' + esc(emoji) + ' ' + esc(title) + '</span>' +
+        '<span class="num budget-nums">' + formatMinor(spent, '') + ' / ' + formatMinor(limit, '') + '</span></div>' +
+        '<div class="budget-bar"><span style="width:' + (fraction * 100).toFixed(1) + '%;background:' + color + '"></span></div>' +
+        '<div class="budget-foot"' + (over ? ' style="color:var(--danger)"' : '') + '>' +
+        '<span>' + (over ? 'Перерасход ' + formatMinor(-remaining, '') : 'Осталось ' + formatMinor(remaining, '')) + '</span>' +
+        '<span>' + percent + '%</span></div></div>';
+    };
+
+    const rows = [];
+    const overall = budgets.find((b) => b.categoryID == null);
+    if (overall) rows.push(rowHtml('📊', 'Все расходы', spentFor(null), overall.limitMinor));
+    for (const category of (meta.categories || [])) {
+      const budget = budgets.find((b) => b.categoryID === category.id);
+      if (budget) rows.push(rowHtml(category.emoji || '🏷️', category.name, spentFor(category.id), budget.limitMinor));
+    }
+    if (!rows.length) return '';
+    return '<div class="card budgets-card"><div class="totals-title">Бюджет на месяц</div>' + rows.join('') + '</div>';
+  }
+
   function renderTotals() {
     const totals = computeTotals();
     ui.totals.innerHTML =
       totalsCard('Сегодня', totals.todayExpense, totals.todayIncome) +
-      totalsCard('В этом месяце', totals.monthExpense, totals.monthIncome);
+      totalsCard('В этом месяце', totals.monthExpense, totals.monthIncome) +
+      budgetRowsHtml();
   }
 
   function renderHistory() {

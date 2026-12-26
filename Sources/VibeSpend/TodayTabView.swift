@@ -189,11 +189,36 @@ struct TodayTabView: View {
     // MARK: - Totals
 
     private var totals: some View {
-        HStack(alignment: .top) {
-            totalBlock(title: "Сегодня", minor: store.todayTotalMinor, alignment: .leading)
-            Spacer()
-            totalBlock(title: "В этом месяце", minor: store.monthTotalMinor, alignment: .trailing)
+        VStack(spacing: 7) {
+            if let overall = store.budgetProgress().first(where: { $0.budget.categoryID == nil }) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(budgetColor(overall))
+                        .frame(width: 6, height: 6)
+                    Text("Бюджет месяца")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
+                    Spacer(minLength: 4)
+                    Text("\(AmountFormatter.string(minor: overall.spentMinor, symbol: store.currencySymbol)) / \(AmountFormatter.string(minor: overall.budget.limitMinor, symbol: store.currencySymbol))")
+                        .font(.system(size: 10, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(overall.isOver ? Color.red : (overall.fraction >= 0.8 ? Color.orange : Color.secondary))
+                        .lineLimit(1)
+                }
+            }
+            HStack(alignment: .top) {
+                totalBlock(title: "Сегодня", minor: store.todayTotalMinor, alignment: .leading)
+                Spacer()
+                totalBlock(title: "В этом месяце", minor: store.monthTotalMinor, alignment: .trailing)
+            }
         }
+    }
+
+    private func budgetColor(_ progress: BudgetProgress) -> Color {
+        if progress.isOver { return .red }
+        if progress.fraction >= 0.8 { return .orange }
+        return .green
     }
 
     private func totalBlock(title: String, minor: Int, alignment: HorizontalAlignment) -> some View {

@@ -268,6 +268,25 @@ struct RealServerIntegrationTests {
         let latte = try #require(phone.store.expenses.first { $0.note == "Латте" })
         #expect(phone.store.categoryLabel(for: latte).name == "Кафе")
 
+        // --- Mac sets monthly budgets; phone receives them and computes progress.
+        mac.store.setBudget(categoryID: nil, limitMinor: 100_000)     // 1 000 $
+        mac.store.setBudget(categoryID: cafe.id, limitMinor: 25_000)  // 250 $ — "Латте" (300 $) is over
+        try await mac.sync()
+        try await phone.sync()
+        #expect(phone.store.budgets.count == 2)
+        let phoneProgress = phone.store.budgetProgress()
+        #expect(phoneProgress.count == 2)
+        #expect(phoneProgress[0].budget.categoryID == nil)
+        #expect(phoneProgress[0].spentMinor == 39_000) // "Метро" 9 000 + "Латте" 30 000
+        #expect(phoneProgress[0].remainingMinor == 61_000)
+        #expect(phoneProgress[0].isOver == false)
+        let cafeProgress = try #require(phoneProgress.first { $0.budget.categoryID == cafe.id })
+        #expect(cafeProgress.spentMinor == 30_000)
+        #expect(cafeProgress.isOver == true)
+        #expect(cafeProgress.remainingMinor == -5_000)
+        // Mac computes the same progress locally.
+        #expect(mac.store.budgetProgress().first?.spentMinor == 39_000)
+
         // --- The server holds 4 rows: income, tombstone, "Метро" (phone) and "Латте" (mac).
         var request = URLRequest(url: baseURL.appendingPathComponent("api/state"))
         request.setValue("Bearer \(TestServer.token)", forHTTPHeaderField: "Authorization")
@@ -280,6 +299,9 @@ struct RealServerIntegrationTests {
         #expect(state.entries.filter { $0.deletedAt == nil }.count == 3)
         #expect(state.entries.filter { $0.deletedAt != nil }.count == 1)
         #expect(state.meta?.currencySymbol == "$")
+        #expect(state.meta?.budgets?.count == 2)
+        #expect(state.meta?.budgets?.contains { $0.categoryID == nil && $0.limitMinor == 100_000 } == true)
+        #expect(state.meta?.budgets?.contains { $0.categoryID == cafe.id && $0.limitMinor == 25_000 } == true)
 
         // --- Wrong token fails cleanly and changes nothing locally.
         let stranger = Device(name: "stranger", root: root, baseURL: baseURL, token: "wrong-token-000000", now: now)
@@ -297,7 +319,12 @@ private struct SyncStateProbe: Codable {
         let deletedAt: Date?
     }
     struct Meta: Codable {
+        struct Budget: Codable {
+            let categoryID: UUID?
+            let limitMinor: Int
+        }
         let currencySymbol: String
+        let budgets: [Budget]?
     }
     let rev: Int
     let entries: [Entry]

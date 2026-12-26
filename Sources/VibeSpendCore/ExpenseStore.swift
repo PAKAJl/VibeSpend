@@ -59,6 +59,12 @@ public final class ExpenseStore {
     public var menuBarMode: MenuBarMode { data.menuBarMode }
     public var categories: [Category] { data.categories }
     public var incomeCategories: [Category] { data.incomeCategories }
+    public var budgets: [Budget] { data.budgets }
+
+    /// Monthly limit for one expense category, or the overall limit when `categoryID == nil`.
+    public func budget(for categoryID: UUID?) -> Budget? {
+        data.budgets.first { $0.categoryID == categoryID }
+    }
 
     /// Live expenses (tombstones hidden).
     public var expenses: [Expense] { data.expenses.filter { $0.deletedAt == nil } }
@@ -141,6 +147,67 @@ public final class ExpenseStore {
     /// Signed amount for balances: `+500 ₽`, `−1 240 ₽`, `0 ₽`.
     public func signedString(minor: Int) -> String {
         AmountFormatter.string(minor: minor, symbol: currencySymbol, showPlus: true)
+    }
+
+    // MARK: - Budgets
+
+    /// Live spending in the month containing `date`, for one expense category
+    /// or for all expenses when `categoryID == nil`.
+    public func spentMinor(categoryID: UUID?, inMonthOf date: Date) -> Int {
+        data.expenses
+            .filter { expense in
+                expense.deletedAt == nil
+                    && calendar.isDate(expense.date, equalTo: date, toGranularity: .month)
+                    && (categoryID == nil || expense.categoryID == categoryID)
+            }
+            .reduce(0) { $0 + $1.amountMinor }
+    }
+
+    /// Budgets with progress for the month containing `date` (defaults to now):
+    /// the overall budget first (if set), then categories in their list order.
+    public func budgetProgress(inMonthOf date: Date? = nil) -> [BudgetProgress] {
+        let monthDate = date ?? clock()
+        var result: [BudgetProgress] = []
+        if let overall = budget(for: nil) {
+            result.append(BudgetProgress(budget: overall, spentMinor: spentMinor(categoryID: nil, inMonthOf: monthDate)))
+        }
+        for category in data.categories {
+            if let categoryBudget = budget(for: category.id) {
+                result.append(BudgetProgress(budget: categoryBudget, spentMinor: spentMinor(categoryID: category.id, inMonthOf: monthDate)))
+            }
+        }
+        return result
+    }
+
+    /// Adds, updates or removes (`limitMinor == nil` or `<= 0`) a monthly limit.
+    public func setBudget(categoryID: UUID?, limitMinor: Int?) {
+        setBudgets([(categoryID: categoryID, limitMinor: limitMinor)])
+    }
+
+    /// Applies several limit changes at once (one meta stamp bump, one save).
+    public func setBudgets(_ limits: [(categoryID: UUID?, limitMinor: Int?)]) {
+        var changed = false
+        for item in limits {
+            let index = data.budgets.firstIndex { $0.categoryID == item.categoryID }
+            if let limit = item.limitMinor, limit > 0 {
+                if let index {
+                    if data.budgets[index].limitMinor != limit {
+                        data.budgets[index].limitMinor = limit
+                        changed = true
+                    }
+                } else {
+                    data.budgets.append(Budget(categoryID: item.categoryID, limitMinor: limit))
+                    changed = true
+                }
+            } else if let index {
+                data.budgets.remove(at: index)
+                changed = true
+            }
+        }
+        if changed {
+            touchMeta()
+            save()
+        }
     }
 
     /// Today's expenses, newest first.
@@ -445,12 +512,13 @@ public final class ExpenseStore {
         return changed
     }
 
-    /// Replaces categories, income sources and currency when the server copy is
-    /// at least as new (ties go to the server, which keeps devices converged).
+    /// Replaces categories, income sources, budgets and currency when the server
+    /// copy is at least as new (ties go to the server, which keeps devices converged).
     @discardableResult
     public func applyRemoteMeta(
         categories: [Category],
         incomeCategories: [Category],
+        budgets: [Budget] = [],
         currencySymbol: String,
         updatedAt: Date
     ) -> Bool {
@@ -458,6 +526,7 @@ public final class ExpenseStore {
         let trimmedSymbol = String(currencySymbol.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4))
         data.categories = categories
         data.incomeCategories = incomeCategories
+        data.budgets = budgets
         if !trimmedSymbol.isEmpty {
             data.currencySymbol = trimmedSymbol
         }

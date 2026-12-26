@@ -323,6 +323,28 @@ main {
 }
 .totals-row.total-net .num { font-size: 15px; font-weight: 700; }
 
+.budgets-card { grid-column: 1 / -1; padding: 12px 13px; }
+.budgets-card .totals-title { margin-bottom: 8px; }
+.budget-row + .budget-row { margin-top: 10px; }
+.budget-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.budget-title {
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.budget-nums { font-size: 12px; font-weight: 500; color: var(--muted); }
+.budget-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--fill);
+  overflow: hidden;
+  margin: 5px 0 4px;
+}
+.budget-bar span { display: block; height: 100%; border-radius: 999px; }
+.budget-foot { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--muted); }
+
 /* ---------- history ---------- */
 
 .section-head {

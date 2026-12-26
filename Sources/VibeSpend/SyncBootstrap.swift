@@ -2,8 +2,9 @@ import Foundation
 import VibeSpendCore
 
 /// One-time setup helper:
-/// `VibeSpend --configure-sync <url> <token>` stores the token in the Keychain,
-/// enables sync, waits briefly for the first sync and exits without showing UI.
+/// `VibeSpend --configure-sync <url> <token>` stores the token in the app's data
+/// folder (mode 0600), enables sync, waits briefly for the first sync and exits
+/// without showing UI.
 @MainActor
 enum SyncBootstrap {
     struct Configuration {
