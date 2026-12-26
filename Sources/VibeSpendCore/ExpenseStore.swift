@@ -518,12 +518,13 @@ public final class ExpenseStore {
         return category
     }
 
-    /// Removes the category only; existing expenses keep their `categoryID`
-    /// and are shown as "Без категории".
+    /// Removes the category and its monthly budget; existing expenses keep
+    /// their `categoryID` and are shown as "Без категории".
     public func deleteCategory(id: UUID) {
         let countBefore = data.categories.count
         data.categories.removeAll { $0.id == id }
         if data.categories.count != countBefore {
+            data.budgets.removeAll { $0.categoryID == id }
             touchMeta()
             save()
         }

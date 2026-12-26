@@ -21,7 +21,7 @@
   <div class="auth-card">
     <div class="auth-logo">₽</div>
     <h1>VibeSpend</h1>
-    <p class="muted">Вставь токен синхронизации с Mac: Настройки → Синхронизация → Токен.</p>
+    <p class="muted">Вставь токен синхронизации: Настройки на Mac → Синхронизация → Токен.</p>
     <input id="auth-token" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Токен">
     <button id="auth-submit" class="primary" type="button">Войти</button>
     <p id="auth-error" class="error hidden"></p>
@@ -32,7 +32,7 @@
   <header class="topbar">
     <div class="brand">VibeSpend</div>
     <div class="topbar-actions">
-      <button id="settings-btn" class="icon-btn" type="button" aria-label="Токен" title="Токен">⚙</button>
+      <button id="settings-btn" class="icon-btn" type="button" aria-label="Настройки" title="Настройки">⚙</button>
       <button id="sync-now" class="icon-btn" type="button" aria-label="Синхронизировать" title="Синхронизировать">⟳</button>
     </div>
   </header>
@@ -65,9 +65,69 @@
     <div id="history" class="history"></div>
     <p id="history-empty" class="empty hidden">Пока пусто</p>
   </main>
-
-  <footer class="statusbar"><span id="status-dot" class="dot idle"></span><span id="status-text">…</span></footer>
 </section>
+
+<section id="settings-screen" class="screen hidden">
+  <header class="topbar settings-topbar">
+    <button id="settings-back" class="back-btn" type="button">‹ Назад</button>
+    <div class="brand">Настройки</div>
+  </header>
+
+  <main class="settings-main">
+    <div class="card settings-card">
+      <div class="totals-title">Валюта</div>
+      <div class="settings-row">
+        <input id="settings-currency" class="settings-input currency-input" type="text" maxlength="4" autocomplete="off" spellcheck="false" placeholder="₽" aria-label="Символ валюты">
+        <button id="settings-currency-save" class="secondary small-btn" type="button">Сохранить</button>
+      </div>
+      <p id="settings-currency-error" class="error hidden"></p>
+    </div>
+
+    <div class="card settings-card">
+      <div class="totals-title">Бюджеты на месяц</div>
+      <div id="settings-budgets" class="settings-list"></div>
+      <p id="settings-budgets-error" class="error hidden"></p>
+      <button id="settings-budgets-save" class="primary settings-save" type="button">Сохранить бюджеты</button>
+    </div>
+
+    <div class="card settings-card">
+      <div class="totals-title">Категории расходов</div>
+      <div id="settings-expense-categories" class="settings-list"></div>
+      <div class="settings-add-row">
+        <input id="settings-category-emoji" class="settings-input emoji-input" type="text" maxlength="8" autocomplete="off" placeholder="🏷️" aria-label="Эмодзи категории">
+        <input id="settings-category-name" class="settings-input" type="text" maxlength="100" autocomplete="off" placeholder="Новая категория" aria-label="Название категории">
+        <button id="settings-category-add" class="secondary small-btn" type="button">Добавить</button>
+      </div>
+      <p id="settings-category-error" class="error hidden"></p>
+    </div>
+
+    <div class="card settings-card">
+      <div class="totals-title">Источники дохода</div>
+      <div id="settings-income-categories" class="settings-list"></div>
+      <div class="settings-add-row">
+        <input id="settings-source-emoji" class="settings-input emoji-input" type="text" maxlength="8" autocomplete="off" placeholder="💼" aria-label="Эмодзи источника">
+        <input id="settings-source-name" class="settings-input" type="text" maxlength="100" autocomplete="off" placeholder="Новый источник" aria-label="Название источника">
+        <button id="settings-source-add" class="secondary small-btn" type="button">Добавить</button>
+      </div>
+      <p id="settings-source-error" class="error hidden"></p>
+    </div>
+
+    <div class="card settings-card">
+      <div class="totals-title">Синхронизация</div>
+      <div class="settings-row">
+        <input id="settings-token" class="settings-input" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Токен" aria-label="Токен">
+        <button id="settings-token-save" class="secondary small-btn" type="button">Сохранить</button>
+      </div>
+      <p id="settings-token-error" class="error hidden"></p>
+      <button id="settings-sync-now" class="secondary settings-save" type="button">Синхронизировать сейчас</button>
+      <p class="settings-hint">Данные хранятся на вашем сервере и синхронизируются с Mac. Без VPN синхронизация недоступна — изменения сохранятся на телефоне и отправятся, когда VPN включится.</p>
+    </div>
+
+    <p class="settings-note">Категории и источники можно только добавлять и удалять; старые записи удалённых категорий остаются как «Без категории» / «Без источника».</p>
+  </main>
+</section>
+
+<footer id="statusbar" class="statusbar hidden"><span id="status-dot" class="dot idle"></span><span id="status-text">…</span></footer>
 <script src="/app.js"></script>
 </body>
 </html>

@@ -13,8 +13,31 @@
     authSubmit: el('auth-submit'),
     authError: el('auth-error'),
     mainScreen: el('main-screen'),
+    settingsScreen: el('settings-screen'),
     settingsBtn: el('settings-btn'),
     syncNow: el('sync-now'),
+    settingsBack: el('settings-back'),
+    settingsCurrency: el('settings-currency'),
+    settingsCurrencySave: el('settings-currency-save'),
+    settingsCurrencyError: el('settings-currency-error'),
+    settingsBudgets: el('settings-budgets'),
+    settingsBudgetsSave: el('settings-budgets-save'),
+    settingsBudgetsError: el('settings-budgets-error'),
+    settingsExpenseCategories: el('settings-expense-categories'),
+    settingsCategoryEmoji: el('settings-category-emoji'),
+    settingsCategoryName: el('settings-category-name'),
+    settingsCategoryAdd: el('settings-category-add'),
+    settingsCategoryError: el('settings-category-error'),
+    settingsIncomeCategories: el('settings-income-categories'),
+    settingsSourceEmoji: el('settings-source-emoji'),
+    settingsSourceName: el('settings-source-name'),
+    settingsSourceAdd: el('settings-source-add'),
+    settingsSourceError: el('settings-source-error'),
+    settingsToken: el('settings-token'),
+    settingsTokenSave: el('settings-token-save'),
+    settingsTokenError: el('settings-token-error'),
+    settingsSyncNow: el('settings-sync-now'),
+    statusBar: el('statusbar'),
     kindExpense: el('kind-expense'),
     kindIncome: el('kind-income'),
     amount: el('amount'),
@@ -39,6 +62,7 @@
   let kind = 'expense';
   const selectedCategory = { expense: null, income: null };
   let editingId = null; // id of the entry being edited in the form, or null
+  let metaDirty = false; // true when currency / categories / budgets were edited on the phone
   let syncInFlight = false;
   let syncQueued = false;
 
@@ -115,6 +139,17 @@
     return text.charAt(0).toUpperCase() + text.slice(1);
   }
 
+  function normalizeMeta(raw) {
+    const source = raw && typeof raw === 'object' ? raw : {};
+    return {
+      currencySymbol: typeof source.currencySymbol === 'string' && source.currencySymbol ? source.currencySymbol : '₽',
+      categories: Array.isArray(source.categories) ? source.categories : [],
+      incomeCategories: Array.isArray(source.incomeCategories) ? source.incomeCategories : [],
+      budgets: Array.isArray(source.budgets) ? source.budgets : [],
+      updatedAt: Number(source.updatedAt) || 0,
+    };
+  }
+
   // ---------------------------------------------------------------- cache
 
   function saveCache() {
@@ -122,6 +157,7 @@
       localStorage.setItem(CACHE_KEY, JSON.stringify({
         rev,
         meta,
+        metaDirty,
         entries: Array.from(entries.values()),
         pending: Array.from(pending.values()),
       }));
@@ -134,7 +170,8 @@
       if (!raw) return;
       const data = JSON.parse(raw);
       if (typeof data.rev === 'number') rev = data.rev;
-      if (data.meta && typeof data.meta === 'object') meta = Object.assign(meta, data.meta);
+      if (data.meta && typeof data.meta === 'object') meta = normalizeMeta(data.meta);
+      metaDirty = Boolean(data.metaDirty);
       if (Array.isArray(data.entries)) {
         for (const entry of data.entries) if (entry && entry.id) entries.set(entry.id, entry);
       }
@@ -144,8 +181,7 @@
         }
       }
     } catch (_) { /* ignore broken cache */ }
-    if (!Array.isArray(meta.categories)) meta.categories = [];
-    if (!Array.isArray(meta.incomeCategories)) meta.incomeCategories = [];
+    meta = normalizeMeta(meta);
   }
 
   // ---------------------------------------------------------------- API
@@ -185,10 +221,21 @@
     return response.json();
   }
 
-  function applyResponse(response, sentPending) {
-    // The PWA never edits categories/settings: always adopt the server copy.
+  function applyResponse(response, sentPending, sentMeta) {
+    let metaAdopted = false;
     if (response.meta) {
-      meta = Object.assign({ categories: [], incomeCategories: [] }, response.meta);
+      const incoming = normalizeMeta(response.meta);
+      if (!metaDirty) {
+        // Nothing edited locally: always take the server copy (categories, budgets, currency).
+        meta = incoming;
+        metaAdopted = true;
+      } else if (incoming.updatedAt >= meta.updatedAt) {
+        // Server accepted our meta (echo) or has a newer one from another device.
+        meta = incoming;
+        metaAdopted = true;
+        // Keep the dirty flag if the user edited settings again while the request was in flight.
+        if (sentMeta && incoming.updatedAt >= sentMeta.updatedAt) metaDirty = false;
+      }
     }
     for (const incoming of response.entries || []) {
       const local = pending.get(incoming.id) || entries.get(incoming.id);
@@ -202,6 +249,7 @@
       if (stored && stored.updatedAt >= sent.updatedAt) pending.delete(id);
     }
     if (typeof response.rev === 'number') rev = Math.max(rev, response.rev);
+    if (metaAdopted) renderSettings(false);
   }
 
   function setSyncState(state, text) {
@@ -215,16 +263,17 @@
     syncInFlight = true;
     if (!options.silent) setSyncState('syncing', 'Синхронизация…');
     const sentPending = new Map(pending);
+    const sentMeta = metaDirty ? normalizeMeta(JSON.parse(JSON.stringify(meta))) : null;
     try {
       const response = await api('/api/sync', {
         method: 'POST',
         body: JSON.stringify({
           since: rev,
           entries: Array.from(sentPending.values()),
-          meta: null,
+          meta: sentMeta,
         }),
       });
-      applyResponse(response, sentPending);
+      applyResponse(response, sentPending, sentMeta);
       saveCache();
       renderAll();
       setSyncState('ok', 'Синхронизировано ' + timeHM(new Date()));
@@ -251,6 +300,8 @@
   function showAuth(message) {
     ui.authScreen.classList.remove('hidden');
     ui.mainScreen.classList.add('hidden');
+    ui.settingsScreen.classList.add('hidden');
+    ui.statusBar.classList.add('hidden');
     if (message) {
       ui.authError.textContent = message;
       ui.authError.classList.remove('hidden');
@@ -261,7 +312,19 @@
 
   function showMain() {
     ui.authScreen.classList.add('hidden');
+    ui.settingsScreen.classList.add('hidden');
     ui.mainScreen.classList.remove('hidden');
+    ui.statusBar.classList.remove('hidden');
+  }
+
+  function showSettings() {
+    ui.authScreen.classList.add('hidden');
+    ui.mainScreen.classList.add('hidden');
+    ui.settingsScreen.classList.remove('hidden');
+    ui.statusBar.classList.remove('hidden');
+    ui.settingsToken.value = token;
+    renderSettings(true);
+    window.scrollTo({ top: 0 });
   }
 
   function submitAuth() {
@@ -385,6 +448,176 @@
     saveCache();
     if (editingId === id) endEdit();
     else renderAll();
+    sync();
+  }
+
+  // ---------------------------------------------------------------- settings
+
+  function setFieldError(element, message) {
+    element.textContent = message || '';
+    element.classList.toggle('hidden', !message);
+  }
+
+  function firstGrapheme(text, fallback) {
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return fallback;
+    try {
+      const segmenter = new Intl.Segmenter('ru', { granularity: 'grapheme' });
+      const first = segmenter.segment(trimmed)[Symbol.iterator]().next();
+      if (!first.done && first.value.segment) return first.value.segment;
+    } catch (_) { /* Intl.Segmenter is unavailable on old browsers */ }
+    return Array.from(trimmed)[0] || fallback;
+  }
+
+  /** Applies a local settings change: bumps updatedAt strictly, marks meta dirty and syncs. */
+  function clearSettingsErrors() {
+    setFieldError(ui.settingsCurrencyError, '');
+    setFieldError(ui.settingsBudgetsError, '');
+    setFieldError(ui.settingsCategoryError, '');
+    setFieldError(ui.settingsSourceError, '');
+    setFieldError(ui.settingsTokenError, '');
+  }
+
+  function commitMeta() {
+    const now = Date.now() / 1000;
+    meta.updatedAt = Math.max(now, (Number(meta.updatedAt) || 0) + 0.001);
+    metaDirty = true;
+    clearSettingsErrors();
+    saveCache();
+    renderAll();
+    if (!ui.settingsScreen.classList.contains('hidden')) renderSettings(true);
+    sync();
+  }
+
+  /** Rebuilds the settings screen fields from `meta`. Skips while the user is typing unless forced. */
+  function renderSettings(force) {
+    if (!force && ui.settingsScreen.classList.contains('hidden')) return;
+    const active = document.activeElement;
+    if (!force && active && active.tagName === 'INPUT' && active.closest('#settings-screen')) return;
+
+    ui.settingsCurrency.value = meta.currencySymbol || '';
+
+    const categories = meta.categories || [];
+    const budgets = meta.budgets || [];
+    const limitFor = (categoryID) => {
+      const found = budgets.find((b) => (b.categoryID || null) === categoryID);
+      return found ? found.limitMinor : null;
+    };
+    const budgetRow = (key, emoji, name, limit) =>
+      '<div class="settings-budget-row">' +
+      '<span class="settings-row-label">' + esc(emoji) + ' ' + esc(name) + '</span>' +
+      '<input class="settings-input budget-input" type="text" inputmode="decimal" autocomplete="off" data-key="' + esc(key) + '" placeholder="без лимита" aria-label="Лимит: ' + esc(name) + '" value="' + (limit ? amountInputText(limit) : '') + '">' +
+      '<span class="settings-currency">' + esc(meta.currencySymbol || '') + '</span>' +
+      '</div>';
+    let budgetsHtml = budgetRow('overall', '📊', 'Все расходы', limitFor(null));
+    for (const category of categories) {
+      budgetsHtml += budgetRow(category.id, category.emoji || '🏷️', category.name, limitFor(category.id));
+    }
+    ui.settingsBudgets.innerHTML = budgetsHtml;
+
+    const listRow = (item) =>
+      '<div class="settings-list-row">' +
+      '<span class="settings-row-emoji">' + esc(item.emoji || '🏷️') + '</span>' +
+      '<span class="settings-row-label">' + esc(item.name) + '</span>' +
+      '<button type="button" class="settings-delete" data-id="' + esc(item.id) + '" aria-label="Удалить">✕</button>' +
+      '</div>';
+    ui.settingsExpenseCategories.innerHTML = categories.map(listRow).join('') ||
+      '<p class="muted small">Категорий пока нет — добавь первую ниже</p>';
+    ui.settingsIncomeCategories.innerHTML = (meta.incomeCategories || []).map(listRow).join('') ||
+      '<p class="muted small">Источников пока нет — добавь первый ниже</p>';
+  }
+
+  function saveCurrency() {
+    const value = ui.settingsCurrency.value.trim();
+    if (!value) {
+      setFieldError(ui.settingsCurrencyError, 'Введи символ валюты');
+      return;
+    }
+    setFieldError(ui.settingsCurrencyError, '');
+    const symbol = value.slice(0, 4);
+    if (symbol === meta.currencySymbol) return;
+    meta = Object.assign({}, meta, { currencySymbol: symbol });
+    commitMeta();
+  }
+
+  function budgetsSignature(list) {
+    return JSON.stringify(
+      (Array.isArray(list) ? list : [])
+        .map((b) => ({ categoryID: b.categoryID || null, limitMinor: b.limitMinor }))
+        .sort((a, b) => String(a.categoryID).localeCompare(String(b.categoryID)))
+    );
+  }
+
+  function saveBudgets() {
+    const inputs = ui.settingsBudgets.querySelectorAll('.budget-input');
+    const next = [];
+    for (const input of inputs) {
+      const raw = input.value.trim();
+      if (!raw) continue;
+      const minor = parseAmount(raw);
+      if (!minor) {
+        setFieldError(ui.settingsBudgetsError, 'Проверь суммы лимитов — например, 15000 или 15 000,50');
+        return;
+      }
+      next.push({ categoryID: input.dataset.key === 'overall' ? null : input.dataset.key, limitMinor: minor });
+    }
+    setFieldError(ui.settingsBudgetsError, '');
+    if (budgetsSignature(next) === budgetsSignature(meta.budgets)) {
+      renderSettings(true);
+      return;
+    }
+    meta = Object.assign({}, meta, { budgets: next });
+    commitMeta();
+  }
+
+  function addCategory(kind) {
+    const isIncome = kind === 'income';
+    const emojiInput = isIncome ? ui.settingsSourceEmoji : ui.settingsCategoryEmoji;
+    const nameInput = isIncome ? ui.settingsSourceName : ui.settingsCategoryName;
+    const errorEl = isIncome ? ui.settingsSourceError : ui.settingsCategoryError;
+    const name = nameInput.value.trim();
+    if (!name) {
+      setFieldError(errorEl, 'Введи название');
+      nameInput.focus();
+      return;
+    }
+    setFieldError(errorEl, '');
+    const emoji = firstGrapheme(emojiInput.value, '🏷️');
+    const listKey = isIncome ? 'incomeCategories' : 'categories';
+    const updated = (meta[listKey] || []).concat([{ id: uuid(), name: name.slice(0, 100), emoji }]);
+    meta = Object.assign({}, meta, { [listKey]: updated });
+    emojiInput.value = '';
+    nameInput.value = '';
+    commitMeta();
+    nameInput.focus();
+  }
+
+  function deleteCategory(kind, id) {
+    const listKey = kind === 'income' ? 'incomeCategories' : 'categories';
+    const list = meta[listKey] || [];
+    const target = list.find((c) => c.id === id);
+    if (!target) return;
+    const fallback = kind === 'income' ? 'Без источника' : 'Без категории';
+    if (!window.confirm('Удалить «' + target.name + '»? Старые записи останутся как «' + fallback + '».')) return;
+    const nextMeta = Object.assign({}, meta, { [listKey]: list.filter((c) => c.id !== id) });
+    if (kind === 'expense') {
+      nextMeta.budgets = (meta.budgets || []).filter((b) => b.categoryID !== id);
+    }
+    meta = nextMeta;
+    if (selectedCategory[kind] === id) selectedCategory[kind] = null;
+    commitMeta();
+  }
+
+  function saveToken() {
+    const value = ui.settingsToken.value.trim();
+    if (!value) {
+      setFieldError(ui.settingsTokenError, 'Введи токен');
+      return;
+    }
+    setFieldError(ui.settingsTokenError, '');
+    if (value === token) return;
+    token = value;
+    localStorage.setItem(TOKEN_KEY, token);
     sync();
   }
 
@@ -655,10 +888,40 @@
     });
 
     ui.syncNow.addEventListener('click', () => sync());
-    ui.settingsBtn.addEventListener('click', () => {
-      ui.authToken.value = token;
-      showAuth('');
+
+    // Settings screen
+    ui.settingsBtn.addEventListener('click', showSettings);
+    ui.settingsBack.addEventListener('click', () => {
+      showMain();
+      renderAll();
     });
+    ui.settingsCurrencySave.addEventListener('click', saveCurrency);
+    ui.settingsCurrency.addEventListener('keydown', (event) => { if (event.key === 'Enter') saveCurrency(); });
+    ui.settingsCurrency.addEventListener('input', () => setFieldError(ui.settingsCurrencyError, ''));
+    ui.settingsBudgets.addEventListener('input', () => setFieldError(ui.settingsBudgetsError, ''));
+    ui.settingsBudgetsSave.addEventListener('click', saveBudgets);
+    ui.settingsCategoryAdd.addEventListener('click', () => addCategory('expense'));
+    ui.settingsCategoryName.addEventListener('keydown', (event) => { if (event.key === 'Enter') addCategory('expense'); });
+    ui.settingsCategoryEmoji.addEventListener('keydown', (event) => { if (event.key === 'Enter') addCategory('expense'); });
+    ui.settingsCategoryName.addEventListener('input', () => setFieldError(ui.settingsCategoryError, ''));
+    ui.settingsCategoryEmoji.addEventListener('input', () => setFieldError(ui.settingsCategoryError, ''));
+    ui.settingsSourceAdd.addEventListener('click', () => addCategory('income'));
+    ui.settingsSourceName.addEventListener('keydown', (event) => { if (event.key === 'Enter') addCategory('income'); });
+    ui.settingsSourceEmoji.addEventListener('keydown', (event) => { if (event.key === 'Enter') addCategory('income'); });
+    ui.settingsSourceName.addEventListener('input', () => setFieldError(ui.settingsSourceError, ''));
+    ui.settingsSourceEmoji.addEventListener('input', () => setFieldError(ui.settingsSourceError, ''));
+    ui.settingsExpenseCategories.addEventListener('click', (event) => {
+      const button = event.target.closest('.settings-delete');
+      if (button) deleteCategory('expense', button.dataset.id);
+    });
+    ui.settingsIncomeCategories.addEventListener('click', (event) => {
+      const button = event.target.closest('.settings-delete');
+      if (button) deleteCategory('income', button.dataset.id);
+    });
+    ui.settingsTokenSave.addEventListener('click', saveToken);
+    ui.settingsToken.addEventListener('keydown', (event) => { if (event.key === 'Enter') saveToken(); });
+    ui.settingsToken.addEventListener('input', () => setFieldError(ui.settingsTokenError, ''));
+    ui.settingsSyncNow.addEventListener('click', () => sync());
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && token) sync({ silent: true });

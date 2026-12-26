@@ -610,6 +610,29 @@ struct ExpenseStoreTests {
         #expect(bare.budgetProgress().isEmpty)
     }
 
+    @Test("Deleting an expense category also removes its budget")
+    func deleteCategoryRemovesBudget() {
+        let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26))
+        let foodID = store.categories[0].id
+        let transportID = store.categories[1].id
+        store.markMetaSynced()
+        store.setBudgets([
+            (categoryID: nil, limitMinor: 5_000_000),
+            (categoryID: foodID, limitMinor: 1_500_000),
+            (categoryID: transportID, limitMinor: 800_000),
+        ])
+        store.markMetaSynced()
+        let before = store.data.metaUpdatedAt
+
+        store.deleteCategory(id: foodID)
+        #expect(store.budget(for: foodID) == nil)
+        #expect(store.budgets.count == 2)
+        #expect(store.budget(for: nil)?.limitMinor == 5_000_000)
+        #expect(store.budget(for: transportID)?.limitMinor == 800_000)
+        #expect(store.data.metaDirty == true)
+        #expect(store.data.metaUpdatedAt > before)
+    }
+
     @Test("applyRemoteMeta replaces budgets together with the rest of meta")
     func applyRemoteBudgets() {
         let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26))
