@@ -270,6 +270,8 @@ public struct HistoryItem: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let kind: EntryKind
     public let amountMinor: Int
+    /// Expense category id or income source id, used to prefill the edit form.
+    public let categoryID: UUID?
     public let emoji: String
     public let title: String
     public let note: String
@@ -279,6 +281,7 @@ public struct HistoryItem: Identifiable, Equatable, Sendable {
         id: UUID,
         kind: EntryKind,
         amountMinor: Int,
+        categoryID: UUID?,
         emoji: String,
         title: String,
         note: String,
@@ -287,6 +290,7 @@ public struct HistoryItem: Identifiable, Equatable, Sendable {
         self.id = id
         self.kind = kind
         self.amountMinor = amountMinor
+        self.categoryID = categoryID
         self.emoji = emoji
         self.title = title
         self.note = note

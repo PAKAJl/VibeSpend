@@ -167,6 +167,7 @@ public final class ExpenseStore {
             id: expense.id,
             kind: .expense,
             amountMinor: expense.amountMinor,
+            categoryID: expense.categoryID,
             emoji: label.emoji,
             title: label.name,
             note: expense.note,
@@ -180,6 +181,7 @@ public final class ExpenseStore {
             id: income.id,
             kind: .income,
             amountMinor: income.amountMinor,
+            categoryID: income.sourceID,
             emoji: label.emoji,
             title: label.name,
             note: income.note,
@@ -257,6 +259,44 @@ public final class ExpenseStore {
         markDirty(expense.id)
         save()
         return expense
+    }
+
+    /// Edits a live expense in place. The date is kept; `updatedAt` gets a
+    /// strictly newer stamp and the entry is queued for sync.
+    @discardableResult
+    public func updateExpense(id: UUID, amountMinor: Int, categoryID: UUID?, note: String) -> Bool {
+        guard amountMinor > 0,
+              let index = data.expenses.firstIndex(where: { $0.id == id }),
+              data.expenses[index].deletedAt == nil
+        else { return false }
+        let now = clock()
+        let stamp = now > data.expenses[index].updatedAt ? now : data.expenses[index].updatedAt.addingTimeInterval(0.001)
+        data.expenses[index].amountMinor = amountMinor
+        data.expenses[index].categoryID = categoryID
+        data.expenses[index].note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        data.expenses[index].updatedAt = stamp
+        markDirty(id)
+        save()
+        return true
+    }
+
+    /// Edits a live income in place. The date is kept; `updatedAt` gets a
+    /// strictly newer stamp and the entry is queued for sync.
+    @discardableResult
+    public func updateIncome(id: UUID, amountMinor: Int, sourceID: UUID?, note: String) -> Bool {
+        guard amountMinor > 0,
+              let index = data.incomes.firstIndex(where: { $0.id == id }),
+              data.incomes[index].deletedAt == nil
+        else { return false }
+        let now = clock()
+        let stamp = now > data.incomes[index].updatedAt ? now : data.incomes[index].updatedAt.addingTimeInterval(0.001)
+        data.incomes[index].amountMinor = amountMinor
+        data.incomes[index].sourceID = sourceID
+        data.incomes[index].note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        data.incomes[index].updatedAt = stamp
+        markDirty(id)
+        save()
+        return true
     }
 
     /// Marks the expense as deleted (tombstone) with a strictly newer stamp.

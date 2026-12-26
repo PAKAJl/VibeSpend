@@ -288,6 +288,58 @@ struct SyncTests {
         MockURLProtocol.handler = nil
     }
 
+    @Test("Edited entry is pushed with a newer stamp and a newer remote edit is applied")
+    func edits() async throws {
+        let (store, engine, _, _) = Self.makeFixture()
+        let encoder = makeEncoder()
+        let decoder = makeDecoder()
+        let requests = Locked<[SyncRequestBody]>([])
+        let responses = Locked<[(Int, Data)]>([])
+        MockURLProtocol.handler = { request in
+            let body = try decoder.decode(SyncRequestBody.self, from: request.capturedBody ?? Data())
+            requests.withLock { $0.append(body) }
+            let response: (Int, Data)? = responses.withLock { $0.isEmpty ? nil : $0.removeFirst() }
+            guard let response else { throw URLError(.badServerResponse) }
+            return response
+        }
+
+        store.add(amountMinor: 10_000, categoryID: nil, note: "Такси", at: Self.now)
+        let entryID = try #require(store.expenses.first?.id)
+        responses.withLock { $0.append((200, try! encoder.encode(SyncResponseBody(rev: 1, entries: [], meta: nil)))) }
+        engine.configure(serverURLString: Self.urlString, token: "secret-token", enabled: true)
+        #expect(await Self.waitUntil { Self.isSynced(engine) })
+        #expect(store.data.dirtyEntryIDs.isEmpty)
+        let createdStamp = try #require(store.data.expenses.first?.updatedAt)
+
+        // Local edit queues the entry again; the next request carries the new values.
+        #expect(store.updateExpense(id: entryID, amountMinor: 12_500, categoryID: nil, note: "Такси ночью"))
+        #expect(store.data.dirtyEntryIDs == [entryID])
+        responses.withLock { $0.append((200, try! encoder.encode(SyncResponseBody(rev: 2, entries: [], meta: nil)))) }
+        await engine.syncNow()
+        let editRequest = try #require(requests.withLock { $0.last })
+        #expect(editRequest.since == 1)
+        #expect(editRequest.entries.count == 1)
+        #expect(editRequest.entries.first?.id == entryID)
+        #expect(editRequest.entries.first?.amountMinor == 12_500)
+        #expect(editRequest.entries.first?.note == "Такси ночью")
+        #expect((editRequest.entries.first?.updatedAt ?? .distantPast) > createdStamp)
+        #expect(store.data.dirtyEntryIDs.isEmpty)
+
+        // A newer edit from another device replaces the local copy; totals follow.
+        let remoteEdit = SyncResponseBody(
+            rev: 3,
+            entries: [WireEntry(id: entryID, kind: .expense, amountMinor: 15_000, categoryID: nil, note: "Такси (с телефона)", date: Self.now, updatedAt: Self.now.addingTimeInterval(120), deletedAt: nil)],
+            meta: nil
+        )
+        responses.withLock { $0.append((200, try! encoder.encode(remoteEdit))) }
+        await engine.syncNow()
+        #expect(store.expenses.first?.amountMinor == 15_000)
+        #expect(store.expenses.first?.note == "Такси (с телефона)")
+        #expect(store.todayTotalMinor == 15_000)
+        #expect(engine.rev == 3)
+        MockURLProtocol.handler = nil
+    }
+
     @Test("401 reports an invalid token and keeps local changes")
     func unauthorized() async throws {
         let (store, engine, _, _) = Self.makeFixture()

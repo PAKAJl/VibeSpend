@@ -304,6 +304,96 @@ struct ExpenseStoreTests {
         #expect(november.days.count == 1)
     }
 
+    // MARK: - Editing
+
+    @Test("Editing an expense updates fields, totals and re-queues it for sync")
+    func editExpense() {
+        let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26, 15))
+        let foodID = store.categories[0].id
+        let transportID = store.categories[1].id
+        let created = store.add(amountMinor: 40_000, categoryID: foodID, note: "Обед", at: Self.date(2026, 12, 26, 10))!
+        store.add(amountMinor: 10_000, categoryID: transportID, note: "Метро", at: Self.date(2026, 12, 26, 11))
+        store.markEntriesSynced(store.data.expenses.map { (id: $0.id, updatedAt: $0.updatedAt) })
+        #expect(store.data.dirtyEntryIDs.isEmpty)
+
+        let ok = store.updateExpense(id: created.id, amountMinor: 55_000, categoryID: transportID, note: "  Ужин  ")
+        #expect(ok)
+        let edited = store.expenses.first { $0.id == created.id }!
+        #expect(edited.amountMinor == 55_000)
+        #expect(edited.categoryID == transportID)
+        #expect(edited.note == "Ужин")
+        #expect(edited.date == created.date)                 // the entry date is kept
+        #expect(edited.updatedAt > created.updatedAt)        // strictly newer even with a frozen clock
+        #expect(edited.deletedAt == nil)
+        #expect(store.data.dirtyEntryIDs == [created.id])
+
+        #expect(store.todayTotalMinor == 65_000)
+        #expect(store.monthTotalMinor == 65_000)
+        #expect(store.menuBarTitle == "−650 ₽")
+        let item = store.item(for: edited)
+        #expect(item.categoryID == transportID)
+        #expect(item.title == "Транспорт")
+        #expect(item.note == "Ужин")
+        #expect(store.history().first?.days.first?.items.first { $0.id == created.id }?.amountMinor == 55_000)
+
+        let reloaded = Self.makeStore(fileURL: store.fileURL, now: Self.date(2026, 12, 26, 15))
+        #expect(reloaded.expenses.first { $0.id == created.id }?.amountMinor == 55_000)
+        #expect(reloaded.expenses.first { $0.id == created.id }?.note == "Ужин")
+        #expect(reloaded.todayTotalMinor == 65_000)
+    }
+
+    @Test("Editing rejects unknown or deleted entries and invalid amounts")
+    func editRejections() {
+        let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26))
+        let expense = store.add(amountMinor: 10_000, categoryID: nil, note: "Такси", at: Self.date(2026, 12, 26, 9))!
+        #expect(store.updateExpense(id: UUID(), amountMinor: 20_000, categoryID: nil, note: "") == false)
+        #expect(store.updateExpense(id: expense.id, amountMinor: 0, categoryID: nil, note: "x") == false)
+        #expect(store.updateExpense(id: expense.id, amountMinor: -100, categoryID: nil, note: "x") == false)
+        #expect(store.expenses.first?.amountMinor == 10_000)
+        #expect(store.expenses.first?.note == "Такси")
+
+        store.delete(id: expense.id)
+        #expect(store.updateExpense(id: expense.id, amountMinor: 20_000, categoryID: nil, note: "x") == false)
+        #expect(store.expenses.isEmpty)
+        #expect(store.data.expenses.first?.amountMinor == 10_000)
+    }
+
+    @Test("Editing an income updates source, totals and the dirty flag")
+    func editIncome() {
+        let url = Self.temporaryFileURL()
+        let store = Self.makeStore(fileURL: url, now: Self.date(2026, 12, 26, 15))
+        let salaryID = store.incomeCategories[0].id
+        let freelanceID = store.incomeCategories[1].id
+        let created = store.addIncome(amountMinor: 100_000, sourceID: salaryID, note: "Аванс", at: Self.date(2026, 12, 26, 10))!
+        store.markEntriesSynced(store.data.incomes.map { (id: $0.id, updatedAt: $0.updatedAt) })
+        #expect(store.data.dirtyEntryIDs.isEmpty)
+
+        #expect(store.updateIncome(id: created.id, amountMinor: 0, sourceID: salaryID, note: "") == false)
+        #expect(store.updateIncome(id: UUID(), amountMinor: 1_000, sourceID: salaryID, note: "") == false)
+        #expect(store.updateIncome(id: created.id, amountMinor: 150_000, sourceID: freelanceID, note: "  Премия  ") == true)
+
+        let edited = store.incomes.first { $0.id == created.id }!
+        #expect(edited.amountMinor == 150_000)
+        #expect(edited.sourceID == freelanceID)
+        #expect(edited.note == "Премия")
+        #expect(edited.date == created.date)
+        #expect(edited.updatedAt > created.updatedAt)
+        #expect(store.data.dirtyEntryIDs == [created.id])
+        #expect(store.todayIncomeMinor == 150_000)
+        #expect(store.todayBalanceMinor == 150_000)
+        #expect(store.item(for: edited).title == "Фриланс")
+        #expect(store.item(for: edited).categoryID == freelanceID)
+
+        // A deleted income cannot be edited.
+        store.deleteIncome(id: created.id)
+        #expect(store.updateIncome(id: created.id, amountMinor: 200_000, sourceID: freelanceID, note: "") == false)
+
+        let reloaded = Self.makeStore(fileURL: url, now: Self.date(2026, 12, 26, 15))
+        #expect(reloaded.incomes.isEmpty)
+        #expect(reloaded.data.incomes.first?.amountMinor == 150_000)
+        #expect(reloaded.data.incomes.first?.note == "Премия")
+    }
+
     // MARK: - Tombstones, dirty queue and meta stamp
 
     @Test("Deleting turns an entry into a hidden tombstone and marks it dirty")

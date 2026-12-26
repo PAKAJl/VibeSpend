@@ -264,11 +264,26 @@ main {
   padding: 11px 14px;
 }
 
-.add-btn { width: 100%; padding: 14px; transition: background 0.15s ease; }
+.form-actions { display: flex; gap: 8px; }
+
+.add-btn { flex: 1; width: auto; padding: 14px; transition: background 0.15s ease; }
 .add-btn.income { background: var(--income); }
 @media (prefers-color-scheme: dark) {
   .add-btn { color: #0d0d10; }
 }
+
+.secondary {
+  border: 0;
+  background: var(--fill);
+  color: var(--text);
+  font-weight: 600;
+  border-radius: 12px;
+  padding: 14px 16px;
+  font-size: 15px;
+}
+.secondary:active { opacity: 0.6; }
+
+.kind:disabled { opacity: 0.55; }
 
 /* ---------- totals ---------- */
 
@@ -351,7 +366,9 @@ main {
   border-radius: 12px;
   padding: 9px 6px 9px 12px;
   margin-bottom: 4px;
+  cursor: pointer;
 }
+.row:active { opacity: 0.75; }
 
 .row-emoji { font-size: 21px; width: 28px; text-align: center; flex: 0 0 auto; }
 .row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }

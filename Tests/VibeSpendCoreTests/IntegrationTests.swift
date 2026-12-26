@@ -221,25 +221,41 @@ struct RealServerIntegrationTests {
         #expect(phone.store.todayBalanceMinor == 12_000_000)
         #expect(phone.store.incomes.count == 1)
 
-        // --- Phone adds an expense using its synced category; Mac sees it.
+        // --- Phone adds an expense using its synced category, then edits it; Mac sees both.
         let phoneFoodID = try #require(phone.store.categories.first { $0.name == "Еда" }?.id)
         phone.store.add(amountMinor: 7_500, categoryID: phoneFoodID, note: "Метро", at: now)
         try await phone.sync()
         #expect(phone.store.data.dirtyEntryIDs.isEmpty)
 
+        let metroID = try #require(phone.store.expenses.first?.id)
+        #expect(phone.store.updateExpense(id: metroID, amountMinor: 8_500, categoryID: phoneFoodID, note: "  Метро (правка)  "))
+        #expect(phone.store.todayTotalMinor == 8_500)
+        #expect(phone.store.data.dirtyEntryIDs == [metroID])
+        try await phone.sync()
+        #expect(phone.store.data.dirtyEntryIDs.isEmpty)
+
         try await mac.sync()
         #expect(mac.store.expenses.count == 1)
-        #expect(mac.store.expenses.first?.note == "Метро")
-        #expect(mac.store.todayTotalMinor == 7_500)
+        #expect(mac.store.expenses.first?.id == metroID)
+        #expect(mac.store.expenses.first?.note == "Метро (правка)")
+        #expect(mac.store.todayTotalMinor == 8_500)
         #expect(mac.store.categoryLabel(for: mac.store.expenses[0]).name == "Еда")
         #expect(mac.store.incomes.count == 1)
+
+        // --- Mac edits the same entry again; the phone gets the newer version.
+        #expect(mac.store.updateExpense(id: metroID, amountMinor: 9_000, categoryID: phoneFoodID, note: "Метро (с Mac)"))
+        try await mac.sync()
+        try await phone.sync()
+        #expect(phone.store.expenses.first?.amountMinor == 9_000)
+        #expect(phone.store.expenses.first?.note == "Метро (с Mac)")
+        #expect(phone.store.todayTotalMinor == 9_000)
 
         // --- Phone changes the currency; Mac picks it up via meta LWW.
         phone.store.setCurrencySymbol("$")
         try await phone.sync()
         try await mac.sync()
         #expect(mac.store.currencySymbol == "$")
-        #expect(mac.store.menuBarTitle == "−75 $")
+        #expect(mac.store.menuBarTitle == "−90 $")
 
         // --- Mac adds a category, phone receives it.
         let cafe = try #require(mac.store.addCategory(name: "Кафе", emoji: "☕️"))
@@ -248,7 +264,7 @@ struct RealServerIntegrationTests {
         try await phone.sync()
         #expect(phone.store.categories.contains { $0.name == "Кафе" })
         #expect(phone.store.expenses.count == 2)
-        #expect(phone.store.todayTotalMinor == 37_500)
+        #expect(phone.store.todayTotalMinor == 39_000)
         let latte = try #require(phone.store.expenses.first { $0.note == "Латте" })
         #expect(phone.store.categoryLabel(for: latte).name == "Кафе")
 

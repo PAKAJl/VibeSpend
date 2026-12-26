@@ -88,6 +88,11 @@ enum DevSnapshot {
                 let view = MenuBarContentView(store: store, sync: sync, initialTab: tab)
                 try render(view, name: "\(tab.rawValue)-\(suffix)", scheme: scheme, to: directory)
             }
+            if let expense = store.data.expenses.first(where: { $0.note == "Бизнес-ланч" }) {
+                let editor = EntryEditorCard(store: store, original: store.item(for: expense), onSaved: {}, onCancel: {})
+                    .padding(12)
+                try render(editor, name: "editor-\(suffix)", scheme: scheme, to: directory)
+            }
         }
     }
 

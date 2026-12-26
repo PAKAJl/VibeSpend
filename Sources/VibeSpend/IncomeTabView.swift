@@ -10,14 +10,30 @@ struct IncomeTabView: View {
     @State private var noteText = ""
     @State private var selectedSourceID: UUID?
     @State private var errorMessage: String?
+    @State private var editing: HistoryItem?
     @FocusState private var amountFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
-            quickAdd
+            if let editing {
+                EntryEditorCard(
+                    store: store,
+                    original: editing,
+                    onSaved: {
+                        self.editing = nil
+                        sync.requestSync()
+                    },
+                    onCancel: { self.editing = nil }
+                )
                 .padding(.horizontal, 12)
                 .padding(.top, 12)
                 .padding(.bottom, 10)
+            } else {
+                quickAdd
+                    .padding(.horizontal, 12)
+                    .padding(.top, 12)
+                    .padding(.bottom, 10)
+            }
 
             Divider()
 
@@ -38,6 +54,11 @@ struct IncomeTabView: View {
         .onChange(of: store.incomeCategories) { _, newSources in
             if let selected = selectedSourceID, !newSources.contains(where: { $0.id == selected }) {
                 selectedSourceID = newSources.first?.id
+            }
+        }
+        .onChange(of: store.incomes.map(\.id)) { _, ids in
+            if let editing, !ids.contains(editing.id) {
+                self.editing = nil
             }
         }
         .task {
@@ -154,7 +175,8 @@ struct IncomeTabView: View {
                 ScrollView {
                     LazyVStack(spacing: 1) {
                         ForEach(today) { income in
-                            EntryRow(store: store, item: store.item(for: income), sync: sync)
+                            let item = store.item(for: income)
+                            EntryRow(store: store, item: item, sync: sync, onEdit: { editing = item })
                         }
                     }
                     .padding(.horizontal, 6)

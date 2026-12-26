@@ -5,8 +5,31 @@ import VibeSpendCore
 struct HistoryTabView: View {
     let store: ExpenseStore
     var sync: SyncEngine?
+    @State private var editing: HistoryItem?
 
     var body: some View {
+        VStack(spacing: 0) {
+            if let editing {
+                EntryEditorCard(
+                    store: store,
+                    original: editing,
+                    onSaved: {
+                        self.editing = nil
+                        sync?.requestSync()
+                    },
+                    onCancel: { self.editing = nil }
+                )
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+                .padding(.bottom, 8)
+                Divider()
+            }
+            content
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         let months = store.history()
         Group {
             if months.isEmpty {
@@ -70,7 +93,7 @@ struct HistoryTabView: View {
                 .padding(.bottom, 2)
 
                 ForEach(day.items) { item in
-                    EntryRow(store: store, item: item, sync: sync)
+                    EntryRow(store: store, item: item, sync: sync, onEdit: { editing = item })
                 }
             }
         }

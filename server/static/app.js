@@ -22,6 +22,7 @@
     chips: el('chips'),
     note: el('note'),
     add: el('add'),
+    cancelEdit: el('cancel-edit'),
     formError: el('form-error'),
     totals: el('totals'),
     history: el('history'),
@@ -37,6 +38,7 @@
   let pending = new Map(); // id -> wire entry waiting to be pushed
   let kind = 'expense';
   const selectedCategory = { expense: null, income: null };
+  let editingId = null; // id of the entry being edited in the form, or null
   let syncInFlight = false;
   let syncQueued = false;
 
@@ -277,8 +279,37 @@
     sync();
   }
 
+  function amountInputText(minor) {
+    const whole = Math.floor(minor / 100);
+    const fraction = minor % 100;
+    return fraction ? whole + ',' + pad(fraction) : String(whole);
+  }
+
   function setKind(nextKind) {
+    if (editingId) return; // kind is fixed while editing an entry
     kind = nextKind;
+    ui.formError.classList.add('hidden');
+    renderAll();
+  }
+
+  function startEdit(id) {
+    const entry = entries.get(id) || pending.get(id);
+    if (!entry || entry.deletedAt != null) return;
+    editingId = id;
+    kind = entry.kind;
+    selectedCategory[kind] = entry.categoryID;
+    ui.amount.value = amountInputText(entry.amountMinor);
+    ui.note.value = entry.note || '';
+    ui.formError.classList.add('hidden');
+    renderAll();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    ui.amount.focus();
+  }
+
+  function endEdit() {
+    editingId = null;
+    ui.amount.value = '';
+    ui.note.value = '';
     ui.formError.classList.add('hidden');
     renderAll();
   }
@@ -295,8 +326,30 @@
     const categories = currentCategories();
     let categoryID = selectedCategory[kind];
     if (!categories.some((c) => c.id === categoryID)) categoryID = categories.length ? categories[0].id : null;
-
     const now = Date.now() / 1000;
+
+    if (editingId) {
+      const current = entries.get(editingId) || pending.get(editingId);
+      if (!current || current.deletedAt != null) {
+        ui.formError.textContent = 'Запись уже удалена';
+        ui.formError.classList.remove('hidden');
+        endEdit();
+        return;
+      }
+      const edited = Object.assign({}, current, {
+        amountMinor,
+        categoryID,
+        note: ui.note.value.trim(),
+        updatedAt: Math.max(now, current.updatedAt + 0.001),
+      });
+      entries.set(editingId, edited);
+      pending.set(editingId, edited);
+      saveCache();
+      endEdit();
+      sync();
+      return;
+    }
+
     const entry = {
       id: uuid(),
       kind,
@@ -330,7 +383,8 @@
     entries.set(id, tombstone);
     pending.set(id, tombstone);
     saveCache();
-    renderAll();
+    if (editingId === id) endEdit();
+    else renderAll();
     sync();
   }
 
@@ -355,9 +409,14 @@
   }
 
   function renderKindButtons() {
+    const editing = editingId != null;
     ui.kindExpense.className = 'kind expense' + (kind === 'expense' ? ' active' : '');
     ui.kindIncome.className = 'kind income' + (kind === 'income' ? ' active' : '');
+    ui.kindExpense.disabled = editing;
+    ui.kindIncome.disabled = editing;
     ui.add.className = 'primary add-btn' + (kind === 'income' ? ' income' : '');
+    ui.add.textContent = editing ? 'Сохранить изменения' : 'Добавить';
+    ui.cancelEdit.classList.toggle('hidden', !editing);
   }
 
   function renderChips() {
@@ -467,7 +526,7 @@
           const amount = entry.kind === 'income'
             ? formatMinor(entry.amountMinor, '+')
             : '−' + formatMinor(entry.amountMinor);
-          html += '<div class="row">' +
+          html += '<div class="row" data-id="' + esc(entry.id) + '">' +
             '<span class="row-emoji">' + esc(label.emoji) + '</span>' +
             '<span class="row-main"><span class="row-title">' + esc(label.name) + '</span>' +
             (entry.note ? '<span class="row-note">' + esc(entry.note) + '</span>' : '') + '</span>' +
@@ -514,9 +573,16 @@
     ui.note.addEventListener('keydown', (event) => { if (event.key === 'Enter') addEntry(); });
     ui.amount.addEventListener('input', () => ui.formError.classList.add('hidden'));
 
+    ui.cancelEdit.addEventListener('click', endEdit);
+
     ui.history.addEventListener('click', (event) => {
       const button = event.target.closest('.row-delete');
-      if (button) deleteEntry(button.dataset.id);
+      if (button) {
+        deleteEntry(button.dataset.id);
+        return;
+      }
+      const row = event.target.closest('.row');
+      if (row) startEdit(row.dataset.id);
     });
 
     ui.syncNow.addEventListener('click', () => sync());

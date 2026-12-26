@@ -7,6 +7,7 @@ struct EntryRow: View {
     let store: ExpenseStore
     let item: HistoryItem
     var sync: SyncEngine?
+    var onEdit: (() -> Void)?
     @State private var isHovered = false
 
     var body: some View {
@@ -39,6 +40,18 @@ struct EntryRow: View {
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+            }
+
+            if let onEdit {
+                Button(action: onEdit) {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 11))
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(isHovered ? Color.accentColor : Color.secondary.opacity(0.55))
+                .help("Редактировать")
             }
 
             Button {
