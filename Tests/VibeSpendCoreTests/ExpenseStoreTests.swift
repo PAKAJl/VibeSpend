@@ -1,0 +1,498 @@
+import Foundation
+import Testing
+@testable import VibeSpendCore
+
+@MainActor
+@Suite("ExpenseStore")
+struct ExpenseStoreTests {
+    // MARK: - Fixtures
+
+    private static func utcCalendar() -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        calendar.locale = Locale(identifier: "en_US_POSIX")
+        return calendar
+    }
+
+    private static func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ minute: Int = 0) -> Date {
+        utcCalendar().date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
+    }
+
+    private static func temporaryFileURL() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("VibeSpendTests-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("store.json")
+    }
+
+    private static func makeStore(
+        fileURL: URL,
+        now: Date,
+        calendar: Calendar = utcCalendar()
+    ) -> ExpenseStore {
+        ExpenseStore(fileURL: fileURL, calendar: calendar, clock: { now })
+    }
+
+    // MARK: - Basics
+
+    @Test("Fresh store starts with defaults and zero totals")
+    func defaults() {
+        let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26))
+        #expect(store.expenses.isEmpty)
+        #expect(store.incomes.isEmpty)
+        #expect(store.categories.count == 6)
+        #expect(store.incomeCategories.map(\.name) == ["Зарплата", "Фриланс", "Подарки", "Прочее"])
+        #expect(store.currencySymbol == "₽")
+        #expect(store.menuBarMode == .spending)
+        #expect(store.todayTotalMinor == 0)
+        #expect(store.monthTotalMinor == 0)
+        #expect(store.todayIncomeMinor == 0)
+        #expect(store.monthIncomeMinor == 0)
+        #expect(store.todayBalanceMinor == 0)
+        #expect(store.menuBarTitle == "0 ₽")
+        #expect(store.history().isEmpty)
+        #expect(store.data.version == StoreData.currentVersion)
+    }
+
+    @Test("Adding expenses updates today and month totals")
+    func totals() {
+        let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26, 15))
+        let categoryID = store.categories.first?.id
+
+        store.add(amountMinor: 50_000, categoryID: categoryID, note: "Обед", at: Self.date(2026, 12, 26, 13))
+        store.add(amountMinor: 25_000, categoryID: categoryID, note: "", at: Self.date(2026, 12, 26, 9))
+        store.add(amountMinor: 10_000, categoryID: categoryID, note: "Вчера", at: Self.date(2026, 12, 25, 20))
+        store.add(amountMinor: 30_000, categoryID: categoryID, note: "Ноябрь", at: Self.date(2026, 11, 30, 23, 59))
+
+        #expect(store.todayTotalMinor == 75_000)
+        #expect(store.monthTotalMinor == 85_000)
+        #expect(store.menuBarTitle == "−750 ₽")
+        #expect(store.todayExpenses().count == 2)
+        #expect(store.todayExpenses().first?.note == "Обед")
+    }
+
+    @Test("Rejects non-positive expenses and incomes")
+    func rejectsNonPositive() {
+        let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26))
+        #expect(store.add(amountMinor: 0, categoryID: nil, note: "") == nil)
+        #expect(store.add(amountMinor: -100, categoryID: nil, note: "") == nil)
+        #expect(store.addIncome(amountMinor: 0, sourceID: nil, note: "") == nil)
+        #expect(store.addIncome(amountMinor: -500, sourceID: nil, note: "") == nil)
+        #expect(store.expenses.isEmpty)
+        #expect(store.incomes.isEmpty)
+    }
+
+    @Test("Deleting an expense recalculates totals and persists")
+    func deleteRecalculates() {
+        let url = Self.temporaryFileURL()
+        let store = Self.makeStore(fileURL: url, now: Self.date(2026, 12, 26))
+        let categoryID = store.categories.first?.id
+        let first = store.add(amountMinor: 40_000, categoryID: categoryID, note: "Первая", at: Self.date(2026, 12, 26, 10))!
+        store.add(amountMinor: 15_000, categoryID: categoryID, note: "Вторая", at: Self.date(2026, 12, 26, 11))
+        #expect(store.todayTotalMinor == 55_000)
+
+        store.delete(id: first.id)
+        #expect(store.expenses.count == 1)
+        #expect(store.todayTotalMinor == 15_000)
+        #expect(store.monthTotalMinor == 15_000)
+        #expect(store.menuBarTitle == "−150 ₽")
+
+        // Deleting a missing id is a no-op.
+        store.delete(id: UUID())
+        #expect(store.expenses.count == 1)
+
+        let reloaded = Self.makeStore(fileURL: url, now: Self.date(2026, 12, 26))
+        #expect(reloaded.expenses.count == 1)
+        #expect(reloaded.todayTotalMinor == 15_000)
+    }
+
+    // MARK: - Incomes
+
+    @Test("Incomes update income totals, balance and menu bar modes")
+    func incomesAndMenuBarModes() {
+        let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26, 15))
+        let salaryID = store.incomeCategories.first!.id
+        let foodID = store.categories.first!.id
+
+        store.add(amountMinor: 25_000, categoryID: foodID, note: "", at: Self.date(2026, 12, 26, 13))
+        store.add(amountMinor: 10_000, categoryID: foodID, note: "", at: Self.date(2026, 12, 25, 13))
+        let income = store.addIncome(amountMinor: 100_000, sourceID: salaryID, note: "  Зарплата  ", at: Self.date(2026, 12, 26, 10))!
+
+        #expect(income.note == "Зарплата")
+        #expect(store.todayIncomeMinor == 100_000)
+        #expect(store.monthIncomeMinor == 100_000)
+        #expect(store.todayBalanceMinor == 75_000)
+        #expect(store.monthBalanceMinor == 65_000)
+        #expect(store.todayIncomes().count == 1)
+
+        // Default mode keeps the original spending title.
+        #expect(store.menuBarTitle == "−250 ₽")
+
+        store.setMenuBarMode(.balance)
+        #expect(store.menuBarMode == .balance)
+        #expect(store.menuBarTitle == "+750 ₽")
+
+        store.addIncome(amountMinor: 5_000, sourceID: salaryID, note: "", at: Self.date(2026, 12, 26, 14))
+        store.add(amountMinor: 90_000, categoryID: foodID, note: "", at: Self.date(2026, 12, 26, 14, 30))
+        #expect(store.todayBalanceMinor == -10_000)
+        #expect(store.monthBalanceMinor == -20_000)
+        #expect(store.menuBarTitle == "−100 ₽")
+
+        store.setMenuBarMode(.spending)
+        #expect(store.menuBarTitle == "−1 150 ₽")
+
+        #expect(store.signedString(minor: 75_000) == "+750 ₽")
+        #expect(store.signedString(minor: -10_000) == "−100 ₽")
+        #expect(store.signedString(minor: 0) == "0 ₽")
+
+        // Empty day in balance mode shows a plain zero.
+        let empty = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26))
+        empty.setMenuBarMode(.balance)
+        #expect(empty.menuBarTitle == "0 ₽")
+    }
+
+    @Test("Deleting an income recalculates totals and persists")
+    func deleteIncomeRecalculates() {
+        let url = Self.temporaryFileURL()
+        let store = Self.makeStore(fileURL: url, now: Self.date(2026, 12, 26))
+        let sourceID = store.incomeCategories.first?.id
+        let first = store.addIncome(amountMinor: 100_000, sourceID: sourceID, note: "Аванс", at: Self.date(2026, 12, 26, 10))!
+        store.addIncome(amountMinor: 20_000, sourceID: sourceID, note: "Кэшбэк", at: Self.date(2026, 12, 26, 11))
+        #expect(store.todayIncomeMinor == 120_000)
+
+        store.deleteIncome(id: first.id)
+        #expect(store.incomes.count == 1)
+        #expect(store.todayIncomeMinor == 20_000)
+        #expect(store.monthIncomeMinor == 20_000)
+        #expect(store.todayBalanceMinor == 20_000)
+
+        store.deleteIncome(id: UUID())
+        #expect(store.incomes.count == 1)
+
+        let reloaded = Self.makeStore(fileURL: url, now: Self.date(2026, 12, 26))
+        #expect(reloaded.incomes.count == 1)
+        #expect(reloaded.todayIncomeMinor == 20_000)
+    }
+
+    @Test("Income sources: validation, deletion and fallback label")
+    func incomeSources() {
+        let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26))
+        #expect(store.addIncomeSource(name: "   ", emoji: "🔥") == nil)
+
+        let unnamedEmoji = store.addIncomeSource(name: "Кэшбэк", emoji: "  ")!
+        #expect(unnamedEmoji.emoji == "🏷️")
+
+        let dividends = store.addIncomeSource(name: "Дивиденды", emoji: "💰")!
+        let income = store.addIncome(amountMinor: 30_000, sourceID: dividends.id, note: "")!
+        #expect(store.sourceLabel(for: income).name == "Дивиденды")
+        #expect(store.sourceLabel(for: income).emoji == "💰")
+
+        store.deleteIncomeSource(id: dividends.id)
+        #expect(!store.incomeCategories.contains { $0.id == dividends.id })
+        // The income survives and falls back to "Без источника".
+        #expect(store.incomes.count == 1)
+        #expect(store.todayIncomeMinor == 30_000)
+        let label = store.sourceLabel(for: store.incomes[0])
+        #expect(label.name == "Без источника")
+        #expect(label.emoji == "❔")
+    }
+
+    // MARK: - Persistence
+
+    @Test("Data round-trips through disk, including incomes, settings and sources")
+    func persistenceRoundTrip() {
+        let url = Self.temporaryFileURL()
+        let store = Self.makeStore(fileURL: url, now: Self.date(2026, 12, 26))
+        store.setCurrencySymbol("$")
+        store.setMenuBarMode(.balance)
+        let customCategory = store.addCategory(name: "  Кофе  ", emoji: "☕️")!
+        #expect(customCategory.name == "Кофе")
+        #expect(customCategory.emoji == "☕️")
+        let customSource = store.addIncomeSource(name: "  Дивиденды  ", emoji: "💰")!
+        #expect(customSource.name == "Дивиденды")
+        store.add(amountMinor: 12_345, categoryID: customCategory.id, note: "  латте  ", at: Self.date(2026, 12, 26, 8, 30))
+        store.addIncome(amountMinor: 150_000, sourceID: customSource.id, note: "  премия  ", at: Self.date(2026, 12, 26, 9))
+
+        let reloaded = Self.makeStore(fileURL: url, now: Self.date(2026, 12, 26))
+        #expect(reloaded.data == store.data)
+        #expect(reloaded.currencySymbol == "$")
+        #expect(reloaded.menuBarMode == .balance)
+        #expect(reloaded.categories.contains { $0.name == "Кофе" })
+        #expect(reloaded.incomeCategories.contains { $0.name == "Дивиденды" })
+        #expect(reloaded.expenses.first?.note == "латте")
+        #expect(reloaded.incomes.first?.note == "премия")
+        #expect(reloaded.todayIncomeMinor == 150_000)
+        // Balance: 150 000 − 12 345 = 137 655 minor units.
+        #expect(reloaded.menuBarTitle == "+1 376,55 $")
+    }
+
+    @Test("Category management: validation, deletion and fallback label")
+    func categories() {
+        let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26))
+        #expect(store.addCategory(name: "   ", emoji: "🔥") == nil)
+
+        let unnamedEmoji = store.addCategory(name: "Без эмодзи", emoji: "  ")!
+        #expect(unnamedEmoji.emoji == "🏷️")
+
+        let coffee = store.addCategory(name: "Кофе", emoji: "☕️")!
+        let expense = store.add(amountMinor: 20_000, categoryID: coffee.id, note: "")!
+        #expect(store.categoryLabel(for: expense).name == "Кофе")
+
+        store.deleteCategory(id: coffee.id)
+        #expect(!store.categories.contains { $0.id == coffee.id })
+        // The expense survives and falls back to "Без категории".
+        #expect(store.expenses.count == 1)
+        #expect(store.todayTotalMinor == 20_000)
+        #expect(store.categoryLabel(for: store.expenses[0]).name == "Без категории")
+        #expect(store.categoryLabel(for: store.expenses[0]).emoji == "❔")
+    }
+
+    @Test("Currency symbol is trimmed, limited and ignored when empty")
+    func currencySymbol() {
+        let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26))
+        store.setCurrencySymbol("   ")
+        #expect(store.currencySymbol == "₽")
+        store.setCurrencySymbol("  €  ")
+        #expect(store.currencySymbol == "€")
+        store.setCurrencySymbol("руб.")
+        #expect(store.currencySymbol == "руб.")
+        store.setCurrencySymbol("доллар")
+        #expect(store.currencySymbol == "долл")
+    }
+
+    @Test("History merges expenses and incomes by month and day with net totals")
+    func historyMergesIncomesAndExpenses() {
+        let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26))
+        let foodID = store.categories.first!.id
+        let salaryID = store.incomeCategories.first!.id
+
+        store.add(amountMinor: 10_000, categoryID: foodID, note: "Ноябрь", at: Self.date(2026, 11, 30, 23, 59))
+        store.addIncome(amountMinor: 5_000, sourceID: salaryID, note: "Подарок", at: Self.date(2026, 12, 25, 12))
+        store.add(amountMinor: 30_000, categoryID: foodID, note: "утро", at: Self.date(2026, 12, 26, 9))
+        store.addIncome(amountMinor: 100_000, sourceID: salaryID, note: "Зарплата", at: Self.date(2026, 12, 26, 10))
+        store.add(amountMinor: 20_000, categoryID: foodID, note: "вечер", at: Self.date(2026, 12, 26, 21))
+
+        let history = store.history()
+        #expect(history.count == 2)
+
+        let december = history[0]
+        #expect(december.monthStart == Self.date(2026, 12, 1, 0))
+        #expect(december.expenseMinor == 50_000)
+        #expect(december.incomeMinor == 105_000)
+        #expect(december.netMinor == 55_000)
+        #expect(december.days.count == 2)
+
+        let dec26 = december.days[0]
+        #expect(dec26.day == Self.date(2026, 12, 26, 0))
+        #expect(dec26.expenseMinor == 50_000)
+        #expect(dec26.incomeMinor == 100_000)
+        #expect(dec26.netMinor == 50_000)
+        #expect(dec26.items.map(\.note) == ["вечер", "Зарплата", "утро"])
+        #expect(dec26.items.map(\.kind) == [.expense, .income, .expense])
+        #expect(dec26.items.map(\.title) == ["Еда", "Зарплата", "Еда"])
+
+        let dec25 = december.days[1]
+        #expect(dec25.expenseMinor == 0)
+        #expect(dec25.incomeMinor == 5_000)
+        #expect(dec25.netMinor == 5_000)
+        #expect(dec25.items.count == 1)
+
+        let november = history[1]
+        #expect(november.monthStart == Self.date(2026, 11, 1, 0))
+        #expect(november.expenseMinor == 10_000)
+        #expect(november.incomeMinor == 0)
+        #expect(november.netMinor == -10_000)
+        #expect(november.days.count == 1)
+    }
+
+    // MARK: - Tombstones, dirty queue and meta stamp
+
+    @Test("Deleting turns an entry into a hidden tombstone and marks it dirty")
+    func tombstones() {
+        let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26))
+        let categoryID = store.categories.first?.id
+        let expense = store.add(amountMinor: 40_000, categoryID: categoryID, note: "Обед", at: Self.date(2026, 12, 26, 10))!
+        let income = store.addIncome(amountMinor: 100_000, sourceID: store.incomeCategories.first?.id, note: "Аванс", at: Self.date(2026, 12, 26, 11))!
+        #expect(Set(store.data.dirtyEntryIDs) == Set([expense.id, income.id]))
+
+        store.delete(id: expense.id)
+        store.deleteIncome(id: income.id)
+
+        // Tombstones stay in the file...
+        #expect(store.data.expenses.count == 1)
+        #expect(store.data.incomes.count == 1)
+        #expect(store.data.expenses[0].deletedAt != nil)
+        #expect(store.data.incomes[0].deletedAt != nil)
+        #expect(store.data.expenses[0].updatedAt > expense.updatedAt)
+        // ...but are invisible everywhere else.
+        #expect(store.expenses.isEmpty)
+        #expect(store.incomes.isEmpty)
+        #expect(store.todayTotalMinor == 0)
+        #expect(store.monthTotalMinor == 0)
+        #expect(store.todayIncomeMinor == 0)
+        #expect(store.todayBalanceMinor == 0)
+        #expect(store.todayExpenses().isEmpty)
+        #expect(store.todayIncomes().isEmpty)
+        #expect(store.history().isEmpty)
+        #expect(store.menuBarTitle == "0 ₽")
+
+        // Deleting twice is a no-op and does not bump the stamp again.
+        let stamp = store.data.expenses[0].updatedAt
+        store.delete(id: expense.id)
+        #expect(store.data.expenses[0].updatedAt == stamp)
+
+        let reloaded = Self.makeStore(fileURL: store.fileURL, now: Self.date(2026, 12, 26))
+        #expect(reloaded.expenses.isEmpty)
+        #expect(reloaded.data.expenses.count == 1)
+        #expect(reloaded.data.dirtyEntryIDs == store.data.dirtyEntryIDs)
+    }
+
+    @Test("Changing categories, sources or currency bumps metaUpdatedAt")
+    func metaStamp() {
+        let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26))
+        #expect(store.data.metaUpdatedAt == StoreData.defaultMetaUpdatedAt)
+        // A fresh store starts with dirty defaults (epoch 0), so they only reach
+        // an empty server and never override a real server copy.
+        #expect(store.data.metaDirty == true)
+        let initial = store.data.metaUpdatedAt
+        let addedSource = store.addIncomeSource(name: "Кэшбэк", emoji: "💳")!
+        let afterSource = store.data.metaUpdatedAt
+        #expect(afterSource > initial)
+        #expect(store.data.metaDirty == true)
+        store.markMetaSynced()
+        #expect(store.data.metaDirty == false)
+        store.setCurrencySymbol("$")
+        let afterCurrency = store.data.metaUpdatedAt
+        #expect(afterCurrency > afterSource)
+        #expect(store.data.metaDirty == true)
+        store.deleteIncomeSource(id: addedSource.id)
+        #expect(store.data.metaUpdatedAt > afterCurrency)
+        // Menu bar mode is a per-device preference: it must not touch sync meta.
+        let beforeMode = store.data.metaUpdatedAt
+        store.setMenuBarMode(.balance)
+        #expect(store.data.metaUpdatedAt == beforeMode)
+    }
+
+    @Test("applyRemote uses last-write-wins and tombstones hide entries")
+    func applyRemoteLastWriteWins() {
+        let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26))
+        let local = store.add(amountMinor: 10_000, categoryID: nil, note: "local", at: Self.date(2026, 12, 26, 10))!
+        let localStamp = local.updatedAt
+
+        // Older remote copy is ignored and the local entry stays dirty.
+        let older = RemoteEntry(id: local.id, kind: .expense, amountMinor: 99_999, categoryID: nil, note: "old", date: Self.date(2026, 12, 26, 10), updatedAt: localStamp.addingTimeInterval(-5), deletedAt: nil)
+        #expect(store.applyRemote([older]) == false)
+        #expect(store.expenses.first?.amountMinor == 10_000)
+        #expect(store.data.dirtyEntryIDs.contains(local.id))
+
+        // Newer remote copy wins and clears the dirty flag.
+        let newer = RemoteEntry(id: local.id, kind: .expense, amountMinor: 20_000, categoryID: nil, note: "new", date: Self.date(2026, 12, 26, 10), updatedAt: localStamp.addingTimeInterval(5), deletedAt: nil)
+        #expect(store.applyRemote([newer]) == true)
+        #expect(store.expenses.first?.amountMinor == 20_000)
+        #expect(store.data.dirtyEntryIDs.isEmpty)
+
+        // Remote income and remote tombstone.
+        let incomeID = UUID()
+        let remoteIncome = RemoteEntry(id: incomeID, kind: .income, amountMinor: 500_000, categoryID: UUID(), note: "от удалённого источника", date: Self.date(2026, 12, 26, 11), updatedAt: Self.date(2026, 12, 26, 11), deletedAt: nil)
+        let remoteTombstone = RemoteEntry(id: local.id, kind: .expense, amountMinor: 20_000, categoryID: nil, note: "new", date: Self.date(2026, 12, 26, 10), updatedAt: localStamp.addingTimeInterval(10), deletedAt: localStamp.addingTimeInterval(10))
+        #expect(store.applyRemote([remoteIncome, remoteTombstone]) == true)
+        #expect(store.expenses.isEmpty)
+        #expect(store.data.expenses.count == 1)
+        #expect(store.incomes.count == 1)
+        #expect(store.todayIncomeMinor == 500_000)
+        #expect(store.sourceLabel(for: store.incomes[0]).name == "Без источника")
+        #expect(store.history().flatMap(\.days).flatMap(\.items).count == 1)
+    }
+
+    @Test("applyRemoteMeta accepts only newer metadata")
+    func applyRemoteMetaLastWriteWins() {
+        let store = Self.makeStore(fileURL: Self.temporaryFileURL(), now: Self.date(2026, 12, 26))
+        store.setCurrencySymbol("€")
+        let localStamp = store.data.metaUpdatedAt
+        let remoteCategories = [Category(name: "From phone", emoji: "📱")]
+
+        #expect(store.applyRemoteMeta(categories: remoteCategories, incomeCategories: [], currencySymbol: "$", updatedAt: localStamp.addingTimeInterval(-1)) == false)
+        #expect(store.currencySymbol == "€")
+        #expect(store.categories.count == 6)
+
+        #expect(store.applyRemoteMeta(categories: remoteCategories, incomeCategories: [], currencySymbol: "$", updatedAt: localStamp.addingTimeInterval(1)) == true)
+        #expect(store.currencySymbol == "$")
+        #expect(store.categories.map(\.name) == ["From phone"])
+        #expect(store.incomeCategories.isEmpty)
+        #expect(store.data.metaUpdatedAt == localStamp.addingTimeInterval(1))
+    }
+
+    // MARK: - Compatibility
+
+    @Test("v1 store file without incomes loads and migrates in memory")
+    func migratesV1File() throws {
+        let url = Self.temporaryFileURL()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let categoryID = UUID()
+        let expenseID = UUID()
+        let v1 = """
+        {
+          "version": 1,
+          "currencySymbol": "₽",
+          "categories": [{"id": "\(categoryID.uuidString)", "name": "Еда", "emoji": "🍽️"}],
+          "expenses": [{"id": "\(expenseID.uuidString)", "amountMinor": 45000, "categoryID": "\(categoryID.uuidString)", "note": "Обед", "date": 780000000}]
+        }
+        """
+        try Data(v1.utf8).write(to: url)
+
+        let store = Self.makeStore(fileURL: url, now: Self.date(2026, 12, 26))
+        #expect(store.data.version == StoreData.currentVersion)
+        #expect(store.expenses.count == 1)
+        #expect(store.expenses[0].id == expenseID)
+        #expect(store.expenses[0].amountMinor == 45_000)
+        #expect(store.expenses[0].note == "Обед")
+        #expect(store.categoryLabel(for: store.expenses[0]).name == "Еда")
+        #expect(store.menuBarMode == .spending)
+        #expect(store.incomes.isEmpty)
+        #expect(store.incomeCategories.count == 4)
+        #expect(store.currencySymbol == "₽")
+        #expect(store.data.metaUpdatedAt == StoreData.defaultMetaUpdatedAt)
+        // Entries and settings that predate sync support are queued for the first upload.
+        #expect(store.data.dirtyEntryIDs == [expenseID])
+        #expect(store.data.metaDirty == true)
+        #expect(!FileManager.default.fileExists(atPath: url.appendingPathExtension("corrupt").path))
+
+        // The next mutation writes the migrated v3 file.
+        store.addIncome(amountMinor: 10_000, sourceID: store.incomeCategories.first?.id, note: "Бонус")
+        let reloaded = Self.makeStore(fileURL: url, now: Self.date(2026, 12, 26))
+        #expect(reloaded.expenses.count == 1)
+        #expect(reloaded.incomes.count == 1)
+        #expect(reloaded.data == store.data)
+    }
+
+    @Test("Explicitly emptied income sources stay empty after reload")
+    func emptyIncomeSourcesPreserved() throws {
+        let url = Self.temporaryFileURL()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let v2 = """
+        {"version": 2, "currencySymbol": "$", "menuBarMode": "balance", "categories": [], "incomeCategories": [], "expenses": [], "incomes": []}
+        """
+        try Data(v2.utf8).write(to: url)
+
+        let store = Self.makeStore(fileURL: url, now: Self.date(2026, 12, 26))
+        #expect(store.incomeCategories.isEmpty)
+        #expect(store.categories.isEmpty)
+        #expect(store.currencySymbol == "$")
+        #expect(store.menuBarMode == .balance)
+        #expect(store.menuBarTitle == "0 $")
+    }
+
+    @Test("Corrupt store file is preserved and replaced with defaults")
+    func corruptFile() throws {
+        let url = Self.temporaryFileURL()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: url)
+
+        let store = Self.makeStore(fileURL: url, now: Self.date(2026, 12, 26))
+        #expect(store.expenses.isEmpty)
+        #expect(store.incomes.isEmpty)
+        #expect(store.categories.count == 6)
+        #expect(store.incomeCategories.count == 4)
+        let backup = url.appendingPathExtension("corrupt")
+        #expect(try String(contentsOf: backup, encoding: .utf8) == "not json")
+    }
+}

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="VibeSpend">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d0d10" media="(prefers-color-scheme: dark)">
+<meta name="format-detection" content="telephone=no">
+<title>VibeSpend</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<section id="auth-screen" class="screen auth-screen hidden">
+  <div class="auth-card">
+    <div class="auth-logo">₽</div>
+    <h1>VibeSpend</h1>
+    <p class="muted">Вставь токен синхронизации с Mac: Настройки → Синхронизация → Токен.</p>
+    <input id="auth-token" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Токен">
+    <button id="auth-submit" class="primary" type="button">Войти</button>
+    <p id="auth-error" class="error hidden"></p>
+  </div>
+</section>
+
+<section id="main-screen" class="screen hidden">
+  <header class="topbar">
+    <div class="brand">VibeSpend</div>
+    <div class="topbar-actions">
+      <button id="settings-btn" class="icon-btn" type="button" aria-label="Токен" title="Токен">⚙</button>
+      <button id="sync-now" class="icon-btn" type="button" aria-label="Синхронизировать" title="Синхронизировать">⟳</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="card add-card">
+      <div class="kind-toggle" role="tablist">
+        <button id="kind-expense" class="kind active" data-kind="expense" type="button">Расход</button>
+        <button id="kind-income" class="kind" data-kind="income" type="button">Доход</button>
+      </div>
+
+      <div class="amount-row">
+        <input id="amount" class="amount-input" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" placeholder="0" aria-label="Сумма">
+        <span id="currency" class="currency">₽</span>
+      </div>
+
+      <div id="chips" class="chips"></div>
+
+      <input id="note" class="note-input" type="text" enterkeyhint="done" autocomplete="off" placeholder="Комментарий (необязательно)" maxlength="200" aria-label="Комментарий">
+      <p id="form-error" class="error hidden"></p>
+      <button id="add" class="primary add-btn" type="button">Добавить</button>
+    </div>
+
+    <div id="totals" class="totals"></div>
+
+    <div class="section-head"><span>История</span></div>
+    <div id="history" class="history"></div>
+    <p id="history-empty" class="empty hidden">Пока пусто</p>
+  </main>
+
+  <footer class="statusbar"><span id="status-dot" class="dot idle"></span><span id="status-text">…</span></footer>
+</section>
+<script src="/app.js"></script>
+</body>
+</html>
